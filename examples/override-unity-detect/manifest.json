@@ -1,0 +1,11 @@
+{
+  "id": "override-unity-detect",
+  "name": "Force-Unity detection patch (example)",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "author": "LocaForge",
+  "description": "An example plugin with code: its own Unity detector runs before the built-in one, keeps what the built-in one found and adds one line to the evidence on a Unity game's page. Enable it to see that line.",
+  "main": "index.mjs",
+  "engines": ["Unity"],
+  "contributes": { "engineDetectors": [{ "name": "Unity", "priority": 100, "override": true }] }
+}

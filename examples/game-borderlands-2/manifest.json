@@ -1,0 +1,14 @@
+{
+  "id": "game-borderlands-2",
+  "name": "Borderlands 2",
+  "version": "0.3.0",
+  "apiVersion": 1,
+  "author": "LocaForge",
+  "description": "A plugin with code for Borderlands 2 (Unreal Engine 3) and its DLCs. Its English text goes over another language of the game: the .int files of WillowGame/Localization and of each DLC/<folder>/Compat/Localization (subtitles, menus, missions, weapons), and the English the game keeps only in its .upk packages (skins and heads, enemy names, some items and missions), read with the plugin's own reader of the packages.",
+  "main": "index.mjs",
+  "capabilities": [
+    "server-js",
+    "filesystem"
+  ],
+  "contributes": {}
+}

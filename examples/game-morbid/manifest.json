@@ -1,0 +1,9 @@
+{
+  "id": "game-morbid",
+  "name": "Morbid: The Seven Acolytes",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "author": "LocaForge",
+  "description": "A game description without code: the text of Morbid: The Seven Acolytes lives in morbid_localisation.txt, one JSON with every language in columns. The translation replaces another language's columns — Spanish unless you pick another, never Russian.",
+  "contributes": { "game": "game.json" }
+}

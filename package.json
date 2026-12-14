@@ -1,0 +1,28 @@
+{
+  "name": "locaforge",
+  "version": "0.9.0",
+  "description": "Detects a game's engine + localization system, extracts text, translates it (Google or a local Ollama LLM with a glossary), and installs the translation back. Supports Unity and Unreal (incl. AES-encrypted paks).",
+  "type": "module",
+  "bin": {
+    "locaforge": "src/index.mjs"
+  },
+  "scripts": {
+    "start": "node serve.mjs",
+    "serve": "node serve.mjs",
+    "scan": "node src/index.mjs",
+    "test": "node --test test/*.test.mjs",
+    "lint": "eslint ."
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "author": "Mykola",
+  "license": "GPL-3.0-or-later",
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.7.0",
+    "eslint-plugin-svelte": "^3.20.0",
+    "globals": "^17.7.0",
+    "svelte": "^5.56.4"
+  }
+}

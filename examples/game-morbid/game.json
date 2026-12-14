@@ -1,0 +1,23 @@
+{
+  "format": "locaforge-game",
+  "version": 1,
+  "name": "Morbid: The Seven Acolytes",
+  "engine": "GameMaker",
+  "match": { "steam": [1140890], "files": ["morbid_localisation.txt", "Morbid - The Seven Acolytes.exe"] },
+  "source": "en",
+  "languages": { "en": "en", "fr": "fr", "de": "de", "es": "es", "ru": "ru", "ja": "ja", "zh": "zh-Hans", "ko": "ko", "zh-tw": "zh-Hant" },
+  "slots": ["es", "de", "fr", "ja", "zh", "ko", "zh-tw"],
+  "text": [
+    {
+      "files": "morbid_localisation.txt",
+      "format": "json",
+      "entries": "*.*",
+      "groupBy": 1,
+      "columns": {
+        "en": [3, 10, 17], "fr": [4, 11, 18], "de": [5, 12, 19], "es": [6, 13, 20], "ru": [7, 14, 21],
+        "ja": [8, 15, 22], "zh": [9, 16, 23], "ko": [24, 25, 26], "zh-tw": [27, 28, 29]
+      },
+      "note": 33
+    }
+  ]
+}

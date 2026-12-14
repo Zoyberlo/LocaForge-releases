@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- LocaForge's separate locale for Unity IL2CPP games (roadmap U3, IL2CPP): a BepInEx 6 plugin built ONCE, when
+       LocaForge itself is built (scripts/localeplugin.mjs, scripts/build.ps1), and shipped prebuilt - a translator's PC
+       compiles nothing. It references BepInEx 6's own core DLLs only; everything of the game (Unity, its localization
+       system, XUnity) is reached by reflection over the interop assemblies BepInEx generates on the game's first start.
+       Why: .agent/context/decisions.md -> "The separate locale on IL2CPP: one prebuilt plugin".
+
+       Build (offline: nuget.config clears every package source):
+         dotnet build -c Release -p:BepInExCore=<a BepInEx 6 IL2CPP core folder>
+       or with the env var LOCAFORGE_BEPINEX6_CORE set to that folder. Output: bin/LocaForge.Locale.IL2CPP.dll (one file). -->
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>LocaForge.Locale.IL2CPP</AssemblyName>
+    <RootNamespace>LocaForge.LocalePlugin.Il2Cpp</RootNamespace>
+    <Version>1.0.0</Version>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <DebugType>none</DebugType>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <OutputPath>bin\</OutputPath>
+    <BepInExCore Condition="'$(BepInExCore)' == ''">$(LOCAFORGE_BEPINEX6_CORE)</BepInExCore>
+  </PropertyGroup>
+
+  <Target Name="LocaForgeCheckBepInExCore" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(BepInExCore)' == '' Or !Exists('$(BepInExCore)\BepInEx.Unity.IL2CPP.dll')"
+           Text="LocaForge.Locale.IL2CPP: no BepInEx 6 IL2CPP core folder - pass -p:BepInExCore=&lt;folder&gt; or set LOCAFORGE_BEPINEX6_CORE (the folder holding BepInEx.Core.dll, BepInEx.Unity.IL2CPP.dll, Il2CppInterop.*.dll, 0Harmony.dll)" />
+  </Target>
+
+  <!-- BepInEx 6 / Il2CppInterop / HarmonyX only, never copied next to the plugin (the game's BepInEx has them) -->
+  <ItemGroup>
+    <Reference Include="BepInEx.Core"><HintPath>$(BepInExCore)\BepInEx.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="BepInEx.Unity.IL2CPP"><HintPath>$(BepInExCore)\BepInEx.Unity.IL2CPP.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2CppInterop.Runtime"><HintPath>$(BepInExCore)\Il2CppInterop.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2CppInterop.Common"><HintPath>$(BepInExCore)\Il2CppInterop.Common.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(BepInExCore)\0Harmony.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

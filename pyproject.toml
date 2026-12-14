@@ -1,0 +1,11 @@
+# Ruff config for the Python extractor tools (tools/*.py). Dev-only — the tools themselves have no
+# packaging. The rule set is intentionally narrow: pyflakes (F: undefined names, unused imports/vars —
+# real bugs, the same class ESLint catches on the JS side) plus E9 (syntax errors). Style rules (E501
+# line length, E701 one-line `try:`/`if:`) are left off to match the project's deliberately compact style.
+[tool.ruff]
+line-length = 140
+target-version = "py38"
+extend-exclude = ["tools/repak"]
+
+[tool.ruff.lint]
+select = ["F", "E9"]

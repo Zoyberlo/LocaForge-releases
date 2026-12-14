@@ -1,0 +1,14 @@
+{
+  "format": "locaforge-game",
+  "version": 1,
+  "name": "Sword of the Necromancer",
+  "engine": "GameMaker",
+  "match": { "steam": [1243890], "files": ["SOTN.exe", "Texts/gametexts_eng.txt"] },
+  "source": "eng",
+  "languages": { "eng": "en", "esp": "es", "lat": "es-419", "fra": "fr", "ger": "de", "ita": "it", "jap": "ja", "cat": "ca", "eus": "eu", "gal": "gl" },
+  "slots": ["gal", "eus", "cat", "lat", "ita", "fra", "ger", "esp", "jap"],
+  "text": [
+    { "files": "Texts/gametexts_{lang}.txt", "format": "keyvalue", "separator": "=", "comment": "#", "newline": "#" },
+    { "files": "Texts/ScriptTexts/{lang}/*_{lang}.txt", "format": "keyvalue", "separator": "=", "comment": "#", "newline": "#" }
+  ]
+}

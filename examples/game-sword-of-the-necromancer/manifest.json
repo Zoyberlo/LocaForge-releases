@@ -1,0 +1,9 @@
+{
+  "id": "game-sword-of-the-necromancer",
+  "name": "Sword of the Necromancer",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "author": "LocaForge",
+  "description": "A game description without code: Sword of the Necromancer keeps its text in KEY=value files, one per language (Texts/gametexts_eng.txt and the cutscenes' Texts/ScriptTexts/eng/*_eng.txt). The translation replaces another language's files.",
+  "contributes": { "game": "game.json" }
+}

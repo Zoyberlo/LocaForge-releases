@@ -1,0 +1,79 @@
+{
+  "note": "Written by scripts/pins.mjs — DEF-186, src/pins.mjs. Do not edit by hand.",
+  "updated": "2026-12-05",
+  "models": {
+    "large-v3-turbo": {
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin",
+      "size": 1624555275,
+      "sha256": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"
+    },
+    "large-v3-turbo-q8_0": {
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q8_0.bin",
+      "size": 874188075,
+      "sha256": "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1"
+    },
+    "large-v3-turbo-q5_0": {
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin",
+      "size": 574041195,
+      "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
+    },
+    "small": {
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small.bin",
+      "size": 487601967,
+      "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
+    },
+    "base": {
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin",
+      "size": 147951465,
+      "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
+    }
+  },
+  "vad": {
+    "url": "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v5.1.2.bin",
+    "size": 885098,
+    "sha256": "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf"
+  },
+  "whisper": {
+    "repo": "ggml-org/whisper.cpp",
+    "tag": "b5130",
+    "assets": {
+      "whisper-bin-ubuntu-x64.tar.gz": {
+        "size": 9793438,
+        "sha256": "53e7fd8b5764edad916b8848dd0af6abb1ff1d3b86c899e79c78652412536c32"
+      },
+      "whisper-bin-x64.zip": {
+        "size": 8573270,
+        "sha256": "f9ec6c52a2e949b62ab51fa21d0d497958f9e41c3010c157c4e42932d5316f3c"
+      },
+      "whisper-cublas-12.4.0-bin-x64.zip": {
+        "size": 674539285,
+        "sha256": "af520ddd034d985b55dfeea3e465ed93653ba2aee1a55e865033edc548c272a7"
+      }
+    }
+  },
+  "ffmpeg": {
+    "repo": "BtbN/FFmpeg-Builds",
+    "tag": "autobuild-2026-12-04-12-45",
+    "assets": {
+      "ffmpeg-n9.1-10-g918444b930-linux64-gpl-shared-9.1.tar.xz": {
+        "size": 54857732,
+        "sha256": "8b4a6b47865354ed6c0d4d345303ec9835d648ca86e8aab23e065e58f973c3c4"
+      },
+      "ffmpeg-n9.1-10-g918444b930-win64-gpl-shared-9.1.zip": {
+        "size": 92169423,
+        "sha256": "89bf906c69df737ac74bba2862f32e1c4ffc04164bcb7d6c48c5f3ec98754264"
+      }
+    }
+  },
+  "getPip": {
+    "url": "https://raw.githubusercontent.com/pypa/get-pip/c7135ee10cd1b1fcb8fbf63d5d0004885cba7aa4/public/get-pip.py",
+    "size": 2397294,
+    "gitBlob": "a3be32073966d22e60aee6e1d03d56f46d3ab2c1"
+  },
+  "python": {
+    "version": "3.12.8",
+    "url": "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip",
+    "size": 11094114,
+    "md5": "1e86b04bc7d27c5c06edf8f617e1184a"
+  }
+}

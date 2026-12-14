@@ -1,0 +1,59 @@
+node_modules/
+gui/node_modules/
+__pycache__/
+*.pyc
+projects/
+# user-installed plugins: root only (src/plugins and configs/plugins are code)
+/plugins/
+.browser-data/
+*.report.json
+report.json
+dist/
+gui/dist/
+_refs/
+_fontcache/
+_spellcache/
+_legacy/
+_memdump.bin
+scratchpad/
+logs/
+coverage_report.tsv
+*.log
+*.tmp
+.DS_Store
+
+# NOTE: `tools/` was previously fully ignored, but it holds our CORE Python extractors
+# (extract_unity.py, install_runtime.py, diagnose_unity.py, unity_common.py, coverage_scan.mjs).
+# Track those; ignore only downloaded binaries:
+tools/*.exe
+tools/repak/
+tools/oodle-dll.json
+# experimental CUE4Parse StringTable extractor — track source, ignore build output + restored packages
+tools/uetool/bin/
+tools/uetool/obj/
+
+# Rust / Tauri native-shell build output (huge — 2.9 GB) + generated files. Keep Cargo.lock tracked.
+gui/src-tauri/target/
+gui/src-tauri/gen/
+# bundled portable runtimes (Node/Python) created by build.ps1 / launcher.ps1
+runtime/
+# recovered AES keys / per-game data live under projects/ (already ignored) — never commit keys
+
+# user UI preferences (language, theme, favorites…) — personal state, like projects/
+/prefs.json
+# the user's own API keys of cloud translation engines (src/translate/mtkeys.mjs) — never commit
+/mt-keys.json
+# downloaded video tools (ffmpeg, whisper.cpp, Whisper models) — fetched on demand, never committed
+tools/media/
+# Python for Unity games, installed by the app on demand (src/server/python.mjs) — never committed
+tools/python/
+tools/python.new/
+# Cpp2IL for newer Unity IL2CPP games + the games' dummy DLLs, fetched on demand (src/server/cpp2il.mjs) — never committed
+tools/cpp2il/
+# an update being downloaded / staged (src/server/update.mjs) — never committed
+update/
+# the separate locale's IL2CPP plugin (tools/localeplugin/il2cpp): its build output and the BepInEx 6 core cache
+# scripts/build.ps1 fills — built by scripts/localeplugin.mjs, never committed
+tools/localeplugin/il2cpp/bin/
+tools/localeplugin/il2cpp/obj/
+tools/localeplugin/il2cpp/.bepinex6/

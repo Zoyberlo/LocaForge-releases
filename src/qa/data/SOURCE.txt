@@ -1,0 +1,11 @@
+ru-hints-uk.tsv.gz — the dictionary hints' word table of the Russianism check (src/qa/ruhints.mjs), made by
+scripts/dev/ru-hints.py on 2026-12-14 from:
+
+- LanguageTool's Ukrainian replace lists, replace.txt and replace_soft.txt
+  (languagetool-language-modules/uk/src/main/resources/org/languagetool/rules/uk/, master, 2026-12-14)
+  https://github.com/languagetool-org/languagetool — LGPL-2.1-or-later, its text in COPYING-LanguageTool.txt.
+- VESUM, dict_uk v6.8.6's dict_corp_vis.txt.bz2 (SHA-256 e33803783ac138e6f3af2cf0e9428ba146c0ecfda7f5c41fe83ae00c7af24be9)
+  https://github.com/brown-uk/dict_uk — GPL-3.0, as LocaForge itself (LICENSE).
+
+Every word form whose every reading the sources frown on (a LanguageTool key's lemma or VESUM's :bad), with the
+lemma's LanguageTool suggestions. The file's own first lines name the sources' digests.

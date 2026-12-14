@@ -1,0 +1,21 @@
+[package]
+name = "locaforge-gui"
+version = "0.1.0"
+edition = "2021"
+description = "LocaForge — game localization tool"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+# The window follows the page's fullscreen (main.rs follow_fullscreen): the same versions Tauri's wry uses.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.38"
+windows = "0.61"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

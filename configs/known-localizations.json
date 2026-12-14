@@ -1,0 +1,20 @@
+{
+  "_comment": [
+    "Community-curated pointers to EXISTING Ukrainian game localizations, keyed by Steam appid.",
+    "LocaForge LINKS OUT and CREDITS the authors — it does NOT re-host or auto-install anyone's work.",
+    "Purpose: before offering a machine translation, tell the user a ready-made localization already exists.",
+    "Primary catalog: KULI (https://kuli.com.ua, by UnlocTeam). Add entries via pull request.",
+    "Record fields: team (author/studio), status (official|semi-official|unofficial), progress (0-100, optional),",
+    "kind (short note e.g. 'text' / 'text+voice', optional), url (KULI or catalog page), source (author/download page, optional)."
+  ],
+  "757310": [
+    {
+      "team": "GameGlobe Localization (GGL) + Hibikit",
+      "status": "unofficial",
+      "progress": 100,
+      "kind": "text + song covers + achievements",
+      "url": "https://kuli.com.ua/sable-ukrainizator-ggl-perespivy-hibikit",
+      "source": "https://ggloc.org/"
+    }
+  ]
+}

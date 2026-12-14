@@ -1,0 +1,10 @@
+{
+  "source": "en",
+  "auto_generated": true,
+  "useGenerator": true,
+  "strategies": [
+    {
+      "type": "i2"
+    }
+  ]
+}

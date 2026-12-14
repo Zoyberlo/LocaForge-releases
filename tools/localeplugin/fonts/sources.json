@@ -1,0 +1,29 @@
+{
+  "about": "The separate locale's Ukrainian letters for Team Cherry's games (Hollow Knight: Silksong): baked by tools/bake_sdf.py from these OFL fonts (pinned by SHA-256; the URL is where the bytes came from, google/fonts main, 2026-12-11) into title.lffont / body.lffont. 'match' = the game font each file stands next to, measured on the developer's PC with `bake_sdf.py --measure` (numbers only - no pixel of the game's fonts is in LocaForge). pointSize / padding = the game's Russian atlases' (russian_title 118 / russian_body 181, padding 5): the plugin scales when the game's differ. The letters' order: the ones always used first, then the safety nets (the plugin takes a letter from here only when the game's own can't be had) - decisions.md -> 'The separate locale: Team Cherry's fonts'.",
+  "fonts": [
+    {
+      "out": "title.lffont",
+      "name": "LocaForge Ukrainian letters for titles (from Forum, OFL)",
+      "font": "Forum-Regular.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/forum/Forum-Regular.ttf",
+      "sha256": "5c9fbe9c4ce76d0269f5088d921d57e58082fd9c28433eacb6de95baf938adf8",
+      "license": "OFL-Forum.txt",
+      "pointSize": 118,
+      "padding": 5,
+      "chars": "ґҐєЄіїІЇ",
+      "match": { "of": "Trajan Pro Bold (the game's TrajanPro-Bold_ru)", "capHeight": 0.753, "xHeight": 0.64, "capStem": 0.126, "lowStem": 0.119 }
+    },
+    {
+      "out": "body.lffont",
+      "name": "LocaForge Ukrainian letters for body text (from EB Garamond, OFL)",
+      "font": "EBGaramond.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/ebgaramond/EBGaramond%5Bwght%5D.ttf",
+      "sha256": "ef9512f92f6d579e5dc75af59a5a4b1b8b47d2eda89e00b954d44520e5369027",
+      "license": "OFL-EBGaramond.txt",
+      "pointSize": 181,
+      "padding": 5,
+      "chars": "єЄґҐіїІЇ",
+      "match": { "of": "Perpetua (the game's Perpetua_ru_edited)", "capHeight": 0.573, "xHeight": 0.353, "capStem": 0.066, "lowStem": 0.054 }
+    }
+  ]
+}

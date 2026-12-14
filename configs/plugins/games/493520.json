@@ -1,0 +1,14 @@
+{
+  "source": "en",
+  "auto_generated": true,
+  "useGenerator": false,
+  "strategies": [
+    {
+      "type": "textasset-json",
+      "names": [
+        "BlendEnvData"
+      ],
+      "mode": "flat"
+    }
+  ]
+}
