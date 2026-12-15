@@ -210,6 +210,7 @@
   // = the file's stamp, so a changed file gets a new address). None, or one that failed → an icon (`noThumb`).
   let noThumb = {};
   // `$:` so the markup follows `noThumb` (a plain function hides it from Svelte's tracking)
+  // eslint-disable-next-line svelte/no-reactive-functions -- deliberate: the markup must re-run when `noThumb` changes
   $: thumbUrl = (m) => (m.thumb && !noThumb[m.id] ? `/api/media/thumb?id=${encodeURIComponent(m.id)}&v=${m.thumb}` : "");
   const thumbFailed = (id) => (noThumb = { ...noThumb, [id]: true });
   function unplayable(e) { if (!cur?.preview) cantPlay = e.detail.code; }

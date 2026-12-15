@@ -41,6 +41,9 @@ before(async () => {
   // `steamBuildId` stands in for Steam's appmanifest_<appid>.acf (no Steam game here)
   server = http.createServer((req, res) => handleRequest(req, res, { version: "test", onBeat() {}, onQuit() {},
     steamBuildId: (appid) => (appid === APPID ? steamBuild : null) }));
+  // the player-package test runs its installer for ~10 s: an idle keep-alive socket must outlive it, or the next POST is
+  // sent on one the server closed at Node's 5 s and fails with ECONNRESET (pitfalls.md #29)
+  server.keepAliveTimeout = 60_000;
   await listenLoopback(server);
   base = `http://127.0.0.1:${server.address().port}`;
 });

@@ -280,10 +280,13 @@
                   </span>
                 </span>
               {:else}
+                <!-- the {" "} after the span is a real space: the {/if} below would trim a plain one -->
+                <!-- eslint-disable svelte/no-useless-mustaches -->
                 <span class="s" class:now={i === nowI} class:edited={c.edited} class:hov={hov?.i === i} data-i={i} role="button" tabindex="0"
                   title={c.edited ? $t("vid.editedTip") : ""} aria-label={$t("vid.srcAt", { at: fmt(c.start) }) + ": " + c.text}
                   on:mouseenter={(e) => hover(i, e)} on:focus={(e) => hover(i, e)} on:click={() => dispatch("seek", c.start)} on:keydown={(e) => cueKey(i, e)}
                   >{#each parts(c.text, ql) as part}{#if part.hit}<mark>{part.s}</mark>{:else}{part.s}{/if}{/each}</span>{" "}
+                <!-- eslint-enable svelte/no-useless-mustaches -->
               {/if}
             {/each}
           </p>

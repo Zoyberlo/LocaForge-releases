@@ -230,8 +230,6 @@
   on:pointermove={wake} on:pointerenter={wake} on:pointerleave={leave}>
   <!-- the subtitles are drawn by the page over the picture, not as a <track>; our own controls, so no native ones -->
   <!-- svelte-ignore a11y-media-has-caption -->
-  <!-- svelte-ignore a11y-click-events-have-key-events -->
-  <!-- svelte-ignore a11y-no-static-element-interactions -->
   <video bind:this={el} {src} preload="metadata" disablepictureinpicture
     on:loadedmetadata={meta} on:durationchange={durNow} on:error={failed} on:play={loop} on:pause={tick} on:seeked={tick} on:timeupdate={tick}
     on:ended={tick} on:progress={progress} on:click={togglePlay} on:dblclick|preventDefault={toggleFullscreen}
