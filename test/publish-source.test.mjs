@@ -1,4 +1,4 @@
-// The public code is one snapshot per release in Zoyberlo/LocaForge-source (the author's call 2026-12-11):
+// The public code is one snapshot per release in the public repository (the author's call 2026-12-11):
 // scripts/publish-source.mjs drops what stays private, keeps file modes, and refuses a snapshot that is not GPL, names a
 // committer's e-mail or this PC's user folder, or has a public doc pointing at a private file.
 import { test } from "node:test";
@@ -8,8 +8,8 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { isPrivate, PUBLIC_DOCS, snapshotTree, checkSnapshot, treeEntries, privateEmails, maskEmail } from "../scripts/publish-source.mjs";
-import { SOURCE_REPO } from "../src/server/update.mjs";
+import { isPrivate, PUBLIC_DOCS, snapshotTree, checkSnapshot, treeEntries, privateEmails, privateNames, maskEmail } from "../scripts/publish-source.mjs";
+import { PUBLIC_REPO } from "../src/server/update.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const hasGit = spawnSync("git", ["--version"]).status === 0;
@@ -19,14 +19,14 @@ const git = (cwd, args, input) => execFileSync("git", args, { cwd, input, encodi
 test("publish-source: what stays private", () => {
   for (const p of [".agent/INDEX.md", ".agent/context/decisions.md", ".claude/launch.json", "CLAUDE.md", "src/plugins/CLAUDE.md",
     "gui/CLAUDE.md", "docs/HISTORY.md", "docs/ROADMAP.md", "docs/RESEARCH-LBK-GUIDES-2026-12.md", "docs/BETA.md", "docs/SOMETHING-NEW.md",
-    "docs\\STRATEGY-2026-10.md", "docs/sub/x.md"]) {
+    "docs\\STRATEGY-2026-10.md", "docs/sub/x.md", ".github/workflows/release.yml"]) {
     assert.equal(isPrivate(p), true, p);
   }
   for (const p of ["README.md", "LICENSE", "src/server/update.mjs", "docs", "docs/", "skill/locaforge/SKILL.md", "test/qa.test.mjs",
     ".github/workflows/ci.yml", "examples/game-borderlands-2/lzo.mjs", ...PUBLIC_DOCS.map((d) => `docs/${d}`)]) {
     assert.equal(isPrivate(p), false, p);
   }
-  assert.equal(SOURCE_REPO, "Zoyberlo/LocaForge-source");
+  assert.equal(PUBLIC_REPO, "LocaForgeUA/LocaForge");
   assert.equal(maskEmail("someone@example.org"), "s…@example.org");
 });
 
@@ -65,7 +65,10 @@ test("publish-source: the snapshot tree drops the private files, keeps modes, an
     put("src/b.mjs", "// mail Someone@Example.org\n");
     put("src/c.mjs", "const p = \"C:\\\\Users\\\\tester\\\\Desktop\";\n");
     git(dir, ["add", "-A"]);
-    const bad = checkSnapshot(snapshotTree(git(dir, ["write-tree"]).trim(), dir), { cwd: dir, emails: ["someone@example.org"], homeName: "tester", privatePaths });
+    // another machine's home folder, then the author's kept name: GitHub builds the release, not the author's PC
+    put(".agent/private-names.txt", "# names\r\ntester\r\n\r\n");
+    assert.deepEqual(privateNames(dir), [...new Set([path.basename(os.homedir()), "tester"])]);
+    const bad = checkSnapshot(snapshotTree(git(dir, ["write-tree"]).trim(), dir), { cwd: dir, emails: ["someone@example.org"], homeName: ["runneradmin", "tester"], privatePaths });
     const all = bad.problems.join("\n");
     assert.equal(bad.problems.length, 4, all);
     assert.match(all, /LICENSE is not the GNU GPL v3/);
@@ -87,6 +90,6 @@ test("publish-source: the public snapshot of this checkout passes its own checks
   const tree = snapshotTree(source, REPO);
   assert.deepEqual(treeEntries(tree, REPO).filter((e) => isPrivate(e.path)).map((e) => e.path), []);
   const privatePaths = treeEntries(source, REPO).filter((e) => isPrivate(e.path)).map((e) => e.path);
-  const { problems } = checkSnapshot(tree, { cwd: REPO, emails: privateEmails(REPO), homeName: path.basename(os.homedir()), privatePaths });
+  const { problems } = checkSnapshot(tree, { cwd: REPO, emails: privateEmails(REPO), homeName: privateNames(REPO), privatePaths });
   assert.deepEqual(problems, []);
 });

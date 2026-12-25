@@ -229,3 +229,13 @@ after(() => {
     for (const w of want) assert.ok(lbk.includes(w), `the LBK zip: ${w}`);
   } finally { fs.rmSync(out, { recursive: true, force: true }); }
 });
+
+test("build.ps1 finds the pinned BepInEx 6 pack and its SHA-256 in install_runtime.py, not the comment that quotes the line (DEF-286)", () => {
+  const here = (...p) => new URL(["..", ...p].join("/"), import.meta.url);
+  const patterns = [...fs.readFileSync(here("scripts", "build.ps1"), "utf8").matchAll(/install_runtime\.py"\) -Pattern '([^']+)'/g)].map((m) => new RegExp(m[1]));
+  assert.equal(patterns.length, 2);
+  const lines = fs.readFileSync(here("tools", "install_runtime.py"), "utf8").split(/\r?\n/);
+  const first = (re) => lines.map((l) => re.exec(l)).find(Boolean)?.[1];   // Select-String … | Select-Object -First 1
+  assert.match(first(patterns[0]), /^https:\/\/thunderstore\.io\/package\/download\/BepInEx\/BepInExPack_IL2CPP\/\d+\.\d+\.\d+\/$/);
+  assert.match(first(patterns[1]), /^[0-9a-f]{64}$/);
+});

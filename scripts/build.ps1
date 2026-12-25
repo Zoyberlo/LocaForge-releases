@@ -10,8 +10,10 @@
 #   -WithPython  bundle Python + UnityPy (~60 MB) as before, for a PC that will never reach python.org / PyPI
 #   -NoZip       don't create the .zip
 #   -NoTauri     don't build the native Tauri window; use the .NET launcher stub (opens via Edge/Chrome)
-param([switch]$SkipExe, [switch]$NoNode, [switch]$WithPython, [switch]$NoZip, [switch]$NoTauri)
+#   -Strict      a release build (.github/workflows/release.yml): a part that would only be warned about stops the build
+param([switch]$SkipExe, [switch]$NoNode, [switch]$WithPython, [switch]$NoZip, [switch]$NoTauri, [switch]$Strict)
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"   # Windows PowerShell draws a progress bar for every chunk: downloads take many times longer
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 # Pinned portable-runtime versions (bump as needed; any recent LTS Node / 3.12.x Python works).
@@ -71,7 +73,8 @@ if (-not (Test-Path (Join-Path $gui "node_modules"))) {
   Write-Host "  npm install (first build)..." -ForegroundColor Yellow
   Push-Location $gui; npm install; Pop-Location
 }
-Push-Location $gui; npm run build; Pop-Location
+Push-Location $gui; npm run build; $guiExit = $LASTEXITCODE; Pop-Location
+if ($Strict -and $guiExit -ne 0) { throw "the interface was not built (npm run build: $guiExit)" }
 if (-not (Test-Path (Join-Path $gui "dist\index.html"))) { throw "Frontend build failed (gui/dist missing)" }
 
 # ── 2) Copy app files (NOT user data: projects/, .browser-data/, _refs/, logs/, gui/node_modules) ──
@@ -85,15 +88,18 @@ Get-ChildItem (Join-Path $out "tools") -Recurse -Directory -Filter "__pycache__"
 # and assumes .NET Framework's csc is present/allowed. Strip any other exe (downloaded third-party tools).
 Get-ChildItem (Join-Path $out "tools") -Recurse -Include *.exe -ErrorAction SilentlyContinue |
   Where-Object { $_.Name -notin @("oodle.exe", "aesscan.exe", "pickfolder.exe") } | Remove-Item -Force
-# The folder dialog (tools/pickfolder.cs): built here when the repo has none yet or an older one (a fresh clone
-# never opened the dialog), so the package always ships the current exe. No csc → the app builds it on first use.
-$pickCs = Join-Path $out "tools\pickfolder.cs"; $pickExe = Join-Path $out "tools\pickfolder.exe"
-if ((Test-Path $pickCs) -and (-not (Test-Path $pickExe) -or (Get-Item $pickExe).LastWriteTimeUtc -lt (Get-Item $pickCs).LastWriteTimeUtc)) {
-  $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-  if (Test-Path $pickExe) { Remove-Item $pickExe -Force }
-  try { if (Test-Path $csc) { & $csc /nologo /target:winexe /optimize+ "/out:$pickExe" $pickCs | Out-Null } } catch { }
-  if (Test-Path $pickExe) { Write-Host "Built tools\pickfolder.exe" -ForegroundColor Green }
-  else { Write-Host "tools\pickfolder.exe not built (no csc) - the app builds it on first use." -ForegroundColor Yellow }
+# Our own helpers (gitignored .exe files): compiled here when the checkout has none or an older one, so a clean clone
+# (GitHub's machine) ships the same package as the author's PC. No csc -> the app builds each on first use (Windows only).
+$csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+foreach ($h in @(@("pickfolder", "/target:winexe", "/optimize+"), @("oodle", "/platform:x64"), @("aesscan", "/platform:x64", "/optimize+"))) {
+  $name = $h[0]; $hCs = Join-Path $out "tools\$name.cs"; $hExe = Join-Path $out "tools\$name.exe"
+  if (-not (Test-Path $hCs)) { continue }
+  if ((Test-Path $hExe) -and (Get-Item $hExe).LastWriteTimeUtc -ge (Get-Item $hCs).LastWriteTimeUtc) { continue }
+  if (Test-Path $hExe) { Remove-Item $hExe -Force }
+  $hArgs = @("/nologo") + $h[1..($h.Length - 1)] + @("/out:$hExe", $hCs)
+  try { if (Test-Path $csc) { & $csc @hArgs | Out-Null } } catch { }
+  if (Test-Path $hExe) { Write-Host "Built tools\$name.exe" -ForegroundColor Green }
+  else { Write-Host "tools\$name.exe not built (no csc) - the app builds it on first use." -ForegroundColor Yellow }
 }
 $repak = Join-Path $out "tools\repak"; if (Test-Path $repak) { Remove-Item $repak -Recurse -Force }
 $uetool = Join-Path $out "tools\uetool"; if (Test-Path $uetool) { Remove-Item $uetool -Recurse -Force }  # parked experiment
@@ -120,13 +126,16 @@ if (-not $sdks) {
     $lpCore = Join-Path $lpRepo ".bepinex6\BepInEx\core"
     if (-not (Test-Path (Join-Path $lpCore "BepInEx.Unity.IL2CPP.dll"))) {
       try {
-        $pin = Select-String -Path (Join-Path $repo "tools\install_runtime.py") -Pattern '"bepinex_il2cpp":\s*"(https://[^"]+)"' | Select-Object -First 1
+        $pin = Select-String -Path (Join-Path $repo "tools\install_runtime.py") -Pattern '^\s*"bepinex_il2cpp":\s*"(https://[^"]+)"' | Select-Object -First 1   # the entry, not the comment that quotes it (DEF-286)
+        $pinSha = Select-String -Path (Join-Path $repo "tools\install_runtime.py") -Pattern '^\s*FALLBACK\["bepinex_il2cpp"\]:\s*\(\d+,\s*"([0-9a-f]{64})"\)' | Select-Object -First 1
         if (-not $pin) { throw "no pinned bepinex_il2cpp URL in tools/install_runtime.py" }
         $tmpDl = Join-Path ([IO.Path]::GetTempPath()) ("locaforge-bepinex6-" + [guid]::NewGuid().ToString("N"))
         New-Item -ItemType Directory -Force $tmpDl | Out-Null
         try {
           $zipDl = Join-Path $tmpDl "BepInExPack_IL2CPP.zip"
           Download $pin.Matches[0].Groups[1].Value $zipDl
+          if (-not $pinSha) { throw "no SHA-256 pinned for bepinex_il2cpp in tools/install_runtime.py" }
+          Verify-Sha256 $zipDl $pinSha.Matches[0].Groups[1].Value
           Expand-Archive -Path $zipDl -DestinationPath (Join-Path $tmpDl "x") -Force
           $found = Get-ChildItem (Join-Path $tmpDl "x") -Recurse -Filter "BepInEx.Unity.IL2CPP.dll" | Where-Object { $_.Directory.Name -eq "core" } | Select-Object -First 1
           if (-not $found) { throw "no BepInEx\core in the pinned BepInExPack_IL2CPP" }
@@ -146,6 +155,8 @@ if (-not $sdks) {
     Write-Host "The IL2CPP plugin was not built - the package has NO plugin for IL2CPP games' separate locale." -ForegroundColor Yellow
   }
 }
+
+if ($Strict -and -not (Test-Path (Join-Path $lpOut "bin\LocaForge.Locale.IL2CPP.dll"))) { throw "a release build must have the IL2CPP plugin (the reason is above)" }   # now, not after minutes of cargo
 
 New-Item -ItemType Directory -Force (Join-Path $out "gui") | Out-Null      # ship only the BUILT frontend
 Copy-Item (Join-Path $gui "dist") (Join-Path $out "gui\dist") -Recurse -Force
@@ -236,7 +247,7 @@ Your projects/translations are saved next to the app in projects\. An internet c
 needed to download BepInEx / fonts when you click "Install to game".
 
 LocaForge is free software: GNU GPL v3 or later (LICENSE), with no warranty.
-Source code: https://github.com/Zoyberlo/LocaForge-source
+Source code: https://github.com/LocaForgeUA/LocaForge
 The parts made by others and their licences: THIRD-PARTY-NOTICES.txt.
 '@ | Set-Content (Join-Path $out "README.txt") -Encoding utf8
 
@@ -253,7 +264,8 @@ if (-not $SkipExe) {
   $built = $false
   if ((-not $NoTauri) -and (Test-Path $cargo)) {
     Write-Host "Building native window (Tauri/WebView2, cargo --release)..." -ForegroundColor Cyan
-    Push-Location $tauriCrate; & $cargo build --release; Pop-Location
+    Push-Location $tauriCrate; & $cargo build --release; $cargoExit = $LASTEXITCODE; Pop-Location
+    if ($Strict -and $cargoExit -ne 0) { throw "the native window was not built (cargo: $cargoExit)" }
     if (Test-Path $tauriExe) {
       Copy-Item $tauriExe $exePath -Force
       Write-Host "Built native LocaForge.exe (Tauri)" -ForegroundColor Green
@@ -321,6 +333,12 @@ if ($LASTEXITCODE -ne 0) { throw "THIRD-PARTY-NOTICES.txt could not be written" 
 # ── 7) Zip the portable folder ────────────────────────────────────────────────
 foreach ($need in @("serve.mjs", "src\index.mjs", "configs", "skill", "tools", "gui\dist\index.html")) {
   if (-not (Test-Path (Join-Path $out $need))) { throw "the package is incomplete: $need is missing. The old zip is kept." }
+}
+if ($Strict) {   # what the steps above only warn about: a release never goes out without it
+  $missing = @("tools\pickfolder.exe", "tools\oodle.exe", "tools\aesscan.exe", "tools\localeplugin\il2cpp\bin\LocaForge.Locale.IL2CPP.dll",
+    "runtime\node\node.exe", "runtime\node\LICENSE", "LocaForge.exe") | Where-Object { -not (Test-Path (Join-Path $out $_)) }
+  if (-not $built) { $missing = @($missing) + "the native window (LocaForge.exe is only the launcher stub)" }
+  if ($missing) { throw "a release build must have: $($missing -join ', ')" }
 }
 if (-not $NoZip) {
   $zip = Join-Path $repo "dist\LocaForge-portable.zip"

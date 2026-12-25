@@ -67,7 +67,7 @@ test("the README tells the player how to install, remove and what the translatio
   assert.doesNotMatch(readme({ ...m, translation: { ...m.translation, machine: "none", play: "auto", warnings: [] } }), /машинн|античит/);
   // the installer is LocaForge's (GPL-3.0-or-later): the README names its licence file and where its source is
   assert.match(t, /GNU GPL v3 або новішою \(licenses\/LocaForge — GPL-3\.0\.txt\)/);
-  assert.match(t, /Вихідний код: https:\/\/github\.com\/Zoyberlo\/LocaForge/);
+  assert.match(t, /Вихідний код: https:\/\/github\.com\/LocaForgeUA\/LocaForge/);
 });
 
 // ── an Unreal package end to end ──

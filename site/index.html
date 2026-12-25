@@ -7,7 +7,7 @@
 <meta name="description" content="LocaForge знаходить текст гри, допомагає його перекласти й ставить переклад у гру так, що його завжди можна прибрати. Для команд українських перекладачів.">
 <meta name="color-scheme" content="dark light">
 <!-- The project page (roadmap F4). scripts/site.mjs fills in the version, the date and the games from
-     docs/verified-games.json and writes dist/site/; it is published to Zoyberlo/LocaForge-releases (GitHub Pages) only
+     docs/verified-games.json and writes dist/site/; it is published to LocaForgeUA/locaforgeua.github.io (GitHub Pages) only
      with the author's OK. Fonts are served from here (OFL, fonts/): a visitor's browser asks no one else. -->
 <style>
 @font-face { font-family: "Onest"; font-weight: 400; font-display: swap; src: url(fonts/onest-cyrillic-400-normal.woff2) format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
@@ -98,16 +98,30 @@ td.note { color: var(--text2); font-size: 14px; min-width: 18em; }
 .rules { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .rules li { display: flex; flex-direction: column; gap: 6px; padding: 18px 20px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
 .rules p { color: var(--text2); font-size: 15px; }
+.found { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 24px; }
+.found li { display: flex; flex-direction: column; padding-block: 8px; border-top: 1px solid var(--line-soft); font-size: 15px; }
+.found span { color: var(--text3); font-size: 13px; font-variant-numeric: tabular-nums; }
+.state { margin: 0; display: grid; grid-template-columns: minmax(0, 15em) minmax(0, 1fr); border-radius: 14px; border: 1px solid var(--line); background: var(--card); }
+.state dt, .state dd { margin: 0; padding: 14px 20px; border-top: 1px solid var(--line-soft); }
+.state dt { font-weight: 600; }
+.state dd { color: var(--text2); font-size: 15px; }
+.state dt:first-of-type, .state dd:first-of-type { border-top: 0; }
+.new { display: inline-block; margin-left: 8px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--info-line); background: var(--info-bg); color: var(--info); font-size: 12px; font-weight: 600; line-height: 20px; white-space: nowrap; }
+.sub { display: flex; flex-direction: column; gap: 6px; max-width: 760px; margin-top: 12px; }
+.sub p { color: var(--text2); font-size: 15px; }
+.when { color: var(--text3); font-size: 13px; white-space: nowrap; }
 .not { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; color: var(--text2); }
 .not b { color: var(--text); font-weight: 600; }
 footer { border-top: 1px solid var(--line-soft); padding-top: 22px; color: var(--text3); font-size: 14px; display: flex; flex-direction: column; gap: 6px; }
 
 @media (max-width: 900px) {
   .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid, .found { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
-  .steps, .grid, .rules { grid-template-columns: minmax(0, 1fr); }
+  .steps, .grid, .rules, .found, .state { grid-template-columns: minmax(0, 1fr); }
+  .state dd { border-top: 0; padding-top: 0; }
+  .state dt { padding-bottom: 4px; }
 }
 </style>
 </head>
@@ -116,88 +130,109 @@ footer { border-top: 1px solid var(--line-soft); padding-top: 22px; color: var(-
   <header class="hero">
     <div class="mark"><span class="logo" aria-hidden="true">L</span><span>LocaForge</span></div>
     <h1>Українізатор ігор для команд перекладачів</h1>
-    <p class="lead"><b>LocaForge</b> знаходить текст гри, допомагає його перекласти й ставить переклад у гру — так, що його завжди можна прибрати. Готовий переклад збирається в пакет для гравців: їм сама програма не потрібна.</p>
+    <p class="lead"><b>LocaForge</b> знаходить текст гри, допомагає його перекласти й ставить переклад у гру так, що його можна прибрати. Готовий переклад збирається в пакет для гравців: їм сама програма не потрібна.</p>
     <div class="row">
-      <span class="pill"><span class="dot" aria-hidden="true"></span>Закрита бета · версія {{VERSION}}</span>
-      <span class="muted small">Windows 10 / 11 · Linux — частково</span>
+      <span class="pill"><span class="dot" aria-hidden="true"></span>Рання версія {{VERSION}} · {{RELEASED}}</span>
+      <span class="muted small">Windows · Linux частково</span>
     </div>
     <div class="row">
-      <a class="btn primary" href="https://github.com/Zoyberlo/LocaForge-releases/releases">Збірки</a>
-      <a class="btn" href="https://github.com/Zoyberlo/LocaForge-releases/issues/new">Повідомити про помилку</a>
+      <a class="btn primary" href="{{REPO}}/releases">Завантажити</a>
+      <a class="btn" href="{{REPO}}/issues/new">Повідомити про помилку</a>
     </div>
-    <p class="muted small">Збірок поки немає: програму доводить до бети сам автор. Коли вийде перша, вона з’явиться в «Збірках», а встановлена програма далі оновлюватиметься сама, одним кліком.</p>
+    <p class="muted small">Програма безкоштовна, <a href="{{REPO}}">код відкритий</a>.</p>
   </header>
+
+  <section aria-labelledby="state-h">
+    <div class="head"><span class="label">Стан на {{UPDATED}}</span><h2 id="state-h">Що варто знати до завантаження</h2></div>
+    <dl class="state">
+      <dt>Це рання версія</dt><dd>Помилки будуть. Перед першим встановленням зробіть копію гри або переконайтеся, що Steam може її відновити.</dd>
+<!--IF-NEWER-->
+      <dt>Збірка старіша за код</dt><dd>Завантажити можна версію {{VERSION}}. Усе, що на цій сторінці має позначку <span class="new" style="margin-left:0">новий код</span>, у неї ще не ввійшло. Перевірки ігор нижче теж зроблено переважно на новішому коді.</dd>
+<!--/IF-NEWER-->
+      <dt>Вичитаних перекладів немає</dt><dd>Три гри з таблиць нижче перекладено повністю, але це робив ШІ. Жодного з цих перекладів людина ще не вичитала до кінця.</dd>
+      <dt>Перевіряли на одному комп’ютері</dt><dd>Це Windows 11. На чистій Windows перевірено, що програма запускається й оновлюється і що пакет для гравців ставиться. На Linux працює не все, ігри з перекладом там не запускали.</dd>
+      <dt>Файли не підписано</dt><dd>Windows може попередити про невідомого видавця, коли ви запускаєте програму чи встановлювач пакета.</dd>
+    </dl>
+  </section>
 
   <section aria-labelledby="how-h">
     <div class="head"><span class="label">Як це працює</span><h2 id="how-h">Від гри до перекладу в ній</h2></div>
     <ol class="steps">
       <li><h3>Оберіть гру</h3><p>LocaForge бачить ігри зі Steam і додані вручну, визначає рушій і мови й каже, чи можна гру перекласти та чи є вже українська.</p></li>
-      <li><h3>Знайдіть текст</h3><p>Програма сама витягує рядки з файлів гри: оригінал не змінюється. Зашифровані ігри Unreal — ключ шукає сама.</p></li>
-      <li><h3>Перекладіть</h3><p>Редактор із контекстом із гри, глосарієм, правописом, перевірками й пам’яттю перекладів; машинний переклад і ШІ-перевірка — на ваш вибір.</p></li>
-      <li><h3>Встановіть</h3><p>Одна кнопка ставить переклад у гру, друга — повертає гру як була. Пакет для гравців має власну програму встановлення.</p></li>
+      <li><h3>Знайдіть текст</h3><p>Програма витягує рядки з файлів гри й нічого в них не змінює. Для зашифрованих ігор Unreal шукає ключ сама, але знаходить не завжди.</p></li>
+      <li><h3>Перекладіть</h3><p>Редактор із контекстом із гри, глосарієм, правописом, перевірками й пам’яттю перекладів; машинний переклад і ШІ-перевірка на ваш вибір.</p></li>
+      <li><h3>Встановіть</h3><p>Одна кнопка ставить переклад у гру, друга його прибирає. Пакет для гравців має власну програму встановлення.</p></li>
     </ol>
   </section>
 
   <section aria-labelledby="what-h">
     <div class="head"><span class="label">Можливості</span><h2 id="what-h">Що вміє</h2></div>
     <div class="grid">
-      <div class="card"><h3>Рушії</h3><p>Unity (Mono й IL2CPP), Unreal 4 / 5 (зокрема зашифровані) і Godot. Інші ігри — через плагін-опис: кілька рядків JSON без коду.</p></div>
-      <div class="card"><h3>Контекст із гри</h3><p>Хто говорить і до кого, ліміти довжини, примітки розробника, блоки тексту: інтерфейс, діалоги, предмети, завдання.</p></div>
-      <div class="card"><h3>Якість</h3><p>Правопис української (Hunspell, dict_uk), перевірки плейсхолдерів і тегів, однакових рядків, глосарію; псевдопереклад у самій грі.</p></div>
-      <div class="card"><h3>Машинний переклад</h3><p>Google без ключа; Gemini, DeepL, Claude і GPT — з вашим ключем; локальні моделі через Ollama. Глосарій і контекст ідуть разом із рядком.</p></div>
-      <div class="card"><h3>Командна робота</h3><p>Спільна тека в хмарі без сервера й акаунтів: розподіл рядків, етапи вичитки, коментарі з @, історія кожного рядка.</p></div>
-      <div class="card"><h3>Обмін і пакет</h3><p>CSV, XLSX, XLIFF, PO — туди й назад без втрати ключів. Пакет для гравців з інсталятором і окремий архів для LBK Launcher.</p></div>
+      <div class="card"><h3>Рушії</h3><p>Unity, Unreal 4 і 5, Godot. Гру на іншому рушії можна описати плагіном: якщо її текст лежить у JSON або простих текстових файлах, код писати не треба.</p></div>
+      <div class="card"><h3>Контекст із гри</h3><p>Де гра зберігає ці дані, редактор показує, хто говорить і до кого, ліміт довжини й примітки розробника.</p></div>
+      <div class="card"><h3>Перевірки</h3><p>Правопис української, зламані теги й підстановки, різні переклади однакових рядків, глосарій. Остаточне слово за людиною.</p></div>
+      <div class="card"><h3>Машинний переклад</h3><p>Google працює без ключа. Gemini, DeepL, Claude і GPT потребують вашого ключа, і зі справжнім ключем їх ще не перевіряли. Є локальні моделі через Ollama.</p></div>
+      <div class="card"><h3>Командна робота</h3><p>Спільна тека в хмарі, розподіл рядків, етапи вичитки, коментарі. На двох справжніх комп’ютерах це ще не пробували.</p></div>
+      <div class="card"><h3>Обмін і пакет</h3><p>CSV, XLSX, XLIFF і PO в обидва боки, пакет для гравців із програмою встановлення, архів для LBK Launcher. У самих Excel і Crowdin файли ще не відкривали.</p></div>
+      <div class="card"><h3>Окрема «Українська»<span class="new" data-since="0.9.3">новий код</span></h3><p>У частині ігор переклад стає ще однією мовою в меню, а не замінює наявну. Бачили в п’яти іграх на Unity і в Pathway.</p></div>
+      <div class="card"><h3>Шрифти й картинки<span class="new" data-since="0.9.3">новий код</span></h3><p>Програма показує, яких українських літер бракує у шрифтах гри, приймає ваші шрифти й замінює картинки з написами. Заміну картинок у запущеній грі ще не бачили.</p></div>
+      <div class="card"><h3>Робота з ШІ-агентом<span class="new" data-since="0.9.3">новий код</span></h3><p>Агент може витягати текст, перекладати рядки й ставити запитання через команди програми. Windblown, Silksong і Echoes of Aincrad перекладено саме так.</p></div>
     </div>
   </section>
 
   <section id="games" aria-labelledby="games-h">
     <div class="head">
-      <span class="label">Перевірені ігри</span>
-      <h2 id="games-h">На чому перевірено</h2>
-      <p>Кожна позначка означає саме те, що написано в стовпці. «Встановлення» — переклад поставлено в справжню гру, прочитано назад і прибрано, а файли гри порівняно з оригіналом. «У грі» — переклад на власні очі бачив автор; поки ці ігри чекають цього погляду. Список від {{UPDATED}}</p>
+      <span class="label">Ігри</span>
+      <h2 id="games-h">Що справді перевірено</h2>
+      <p>Знайти текст, поставити переклад і побачити його в грі — три різні речі, тому списків три. Ігор, які вже мають офіційну українську в Steam, тут немає.</p>
     </div>
-    <h3>Повний цикл · {{GAMES_COUNT}}</h3>
-    <div class="tblwrap">
+
+    <div class="sub"><h3>Запускали з нашим текстом · {{SEEN_COUNT}}</h3><p>Гра стартувала, і наш текст у ній працював. Це не означає, що переклад перевірено в усій грі. «Перевірочний текст» — не переклад, а позначені рядки, щоб побачити, чи гра їх бере.</p></div>
+    <div class="tblwrap" tabindex="0" role="region" aria-label="Ігри, які запускали">
       <table>
-        <thead><tr><th scope="col">Гра</th><th scope="col" class="num">Рядків</th><th scope="col">Встановлення</th><th scope="col">Пакет</th><th scope="col">У грі</th><th scope="col">Примітка</th></tr></thead>
+        <thead><tr><th scope="col">Гра</th><th scope="col" class="num">Рядків</th><th scope="col">Перекладено</th><th scope="col">Що відомо</th></tr></thead>
         <tbody>
-<!--GAMES-->
+<!--SEEN-->
         </tbody>
       </table>
     </div>
-    <div class="legend"><span><span class="st ok">✓</span> перевірено</span><span><span class="st wait">чекає</span> чекає погляду автора в грі</span><span><span class="st">—</span> ще не робили</span></div>
-    <h3>Текст знайдено · {{FOUND_COUNT}}</h3>
-    <p class="muted small">Програма прочитала текст цих ігор; встановлення в них ще не перевіряли.</p>
-    <div class="tblwrap">
+
+    <div class="sub"><h3>Ставили, але гру не запускали · {{INSTALLED_COUNT}}</h3><p>Текст поставлено в гру й прочитано назад із її файлів. Чи покаже його сама гра, ми не бачили.</p></div>
+    <div class="tblwrap" tabindex="0" role="region" aria-label="Ігри, у які ставили текст">
       <table>
-        <thead><tr><th scope="col">Гра</th><th scope="col" class="num">Рядків</th><th scope="col">Звідки текст</th><th scope="col">Примітка</th></tr></thead>
+        <thead><tr><th scope="col">Гра</th><th scope="col" class="num">Рядків</th><th scope="col">Перекладено</th><th scope="col">Що відомо</th></tr></thead>
         <tbody>
+<!--INSTALLED-->
+        </tbody>
+      </table>
+    </div>
+
+    <div class="sub"><h3>Лише знайшли текст · {{FOUND_COUNT}}</h3><p>Програма прочитала рядки, але в ці ігри нічого не ставили. Число показує, скільки рядків знайдено, а не що це весь текст гри.</p></div>
+    <ul class="found">
 <!--FOUND-->
-        </tbody>
-      </table>
-    </div>
+    </ul>
   </section>
 
   <section aria-labelledby="rules-h">
     <div class="head"><span class="label">Принципи</span><h2 id="rules-h">Чого LocaForge не робить</h2></div>
     <ul class="rules">
-      <li><h3>Не працює з російською</h3><p>Не перекладає з неї й на неї і не ставить переклад на її місце в грі. Переклад — лише з мови оригіналу.</p></li>
-      <li><h3>Не змінює гру назавжди</h3><p>Усе, що програма поставила, прибирає «Відновити оригінал»: файли гри стають такими, як були.</p></li>
-      <li><h3>Нічого не надсилає сама</h3><p>Машинний переклад іде лише до вибраного вами сервісу. Звіт про помилку — один файл, який ви надсилаєте самі; ключів у ньому немає.</p></li>
+      <li><h3>Не працює з російською</h3><p>Не перекладає з неї й на неї і не ставить переклад на її місце в грі.</p></li>
+      <li><h3>Не змінює гру назавжди</h3><p>«Відновити оригінал» прибирає все, що програма поставила. У перевірених іграх файли після цього були такі самі, як до встановлення.</p></li>
+      <li><h3>Нічого не надсилає сама</h3><p>Рядки йдуть лише до вибраного вами перекладача, звіт про помилку надсилаєте ви самі. Програма ще питає Steam про мови гри, GitHub про нову версію (це можна вимкнути) і завантажує потрібні для встановлення файли.</p></li>
       <li><h3>Ключі лишаються у вас</h3><p>Ключі Gemini, DeepL, Claude і GPT зберігаються лише на вашому комп’ютері й ніколи не потрапляють у звіти чи пакети.</p></li>
     </ul>
   </section>
 
   <section aria-labelledby="not-h">
-    <div class="head"><span class="label">Поки не підтримується</span><h2 id="not-h">Де програма скаже «ні»</h2></div>
+    <div class="head"><span class="label">Поки не підтримується</span><h2 id="not-h">З чим програма не впорається</h2><p>Це лише ігри, які ми пробували. Серед інших теж будуть такі, де текст не знайдеться.</p></div>
     <ul class="not">
 <!--UNSUPPORTED-->
     </ul>
   </section>
 
   <footer>
-    <span>LocaForge {{VERSION}} · сторінку оновлено {{UPDATED}}</span>
-    <span>LocaForge — вільна програма: <a href="https://github.com/Zoyberlo/LocaForge-source">код</a> відкритий під ліцензією GNU GPL v3; тут — <a href="https://github.com/Zoyberlo/LocaForge-releases/releases">збірки</a> і <a href="https://github.com/Zoyberlo/LocaForge-releases/issues">звернення</a>. Шрифти Onest і Unbounded — SIL Open Font License (<a href="fonts/OFL-Onest.txt">Onest</a>, <a href="fonts/OFL-Unbounded.txt">Unbounded</a>).</span>
+    <span>Остання збірка {{VERSION}} · сторінку оновлено {{UPDATED}}</span>
+    <span><a href="{{REPO}}">Код</a> під ліцензією GNU GPL v3, <a href="{{REPO}}/releases">збірки</a> і <a href="{{REPO}}/issues">звернення</a>. Шрифти Onest і Unbounded — SIL Open Font License (<a href="fonts/OFL-Onest.txt">Onest</a>, <a href="fonts/OFL-Unbounded.txt">Unbounded</a>).</span>
   </footer>
 </div>
 </body>

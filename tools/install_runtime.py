@@ -43,10 +43,10 @@ FALLBACK = {
 }
 # size + SHA-256 of each pinned file: GitHub's own asset digests (the releases API's `digest`, read 2026-12-12 — BepInEx
 # 5.4.23.5's also measured on the file, 2026-12-11). Thunderstore publishes no hash for a package version, so the IL2CPP
-# pack is pinned by its version only (None) until a hash is measured on the file itself — deferred-work.md.
+# pack's was measured on the file itself (2026-12-25, two downloads). scripts/build.ps1 reads it out of THIS file too.
 PINNED = {
     FALLBACK["bepinex_mono"]: (639118, "82f9878551030f54657792c0740d9d51a09500eeae1fba21106b0c441e6732c4"),
-    FALLBACK["bepinex_il2cpp"]: None,
+    FALLBACK["bepinex_il2cpp"]: (34367097, "a3ec977c7760c6045b742a9bf3e59c7b11baa80b023f402ebdbff07bad6b0d96"),
     FALLBACK["xuat_mono"]: (758678, "836a4066b9369b0d23dc1b0ef6336ad7fe7ae16880931259ec4d157aff7a81c0"),
     FALLBACK["xuat_il2cpp"]: (761721, "639392d3ee3c7542cca98c6c04b384deee4961fe965f3d80a4d9c8413884a0f3"),
     TMP_FONTS_URL: (134844329, "889e963fb9dbd4b64927e0adf5d9060e1d0fb9d6bceb0c407d0597643e2b54ec"),
@@ -92,7 +92,7 @@ def fetch(url):
 
 def check_pinned(url, data):
     """A pinned file that arrives different (size or SHA-256) is refused — never installed, never swapped for another
-    (DEF-250). A URL with no hash pinned (None: Thunderstore's pack) passes; one not in PINNED at all is refused."""
+    (DEF-250). A URL with no hash pinned (None) passes; one not in PINNED at all is refused."""
     if url not in PINNED: raise ValueError("not a pinned download: " + str(url))
     pin = PINNED[url]
     if pin is None: return data

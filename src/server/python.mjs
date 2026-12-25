@@ -7,6 +7,7 @@ import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import { LOCAL_PYTHON_DIR as PY_DIR, localPythonExe, NEED_PYTHON } from "./util.mjs";
 import { downloadFile } from "../download.mjs";
+import { unpackCall } from "../unpack.mjs";
 import { pins } from "../pins.mjs";
 import { pythonInfo, resetPythonInfo } from "./about.mjs";
 
@@ -56,8 +57,6 @@ function run(exe, args, { signal, onLine } = {}) {
 export function enableSite(pth) {
   return String(pth).split(/\r?\n/).map((l) => (/^\s*#\s*import\s+site\s*$/.test(l) ? "import site" : l)).join("\r\n");
 }
-// Windows' own tar (bsdtar, Windows 10+) reads zip; a GNU tar earlier on PATH (Git's usr\bin) does not
-const winTar = () => { const t = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"); return fs.existsSync(t) ? t : "tar"; };
 
 /** Install Python + the Unity packages. Windows: the embeddable zip (python.org) unpacked into tools/python.new, `import
  *  site` turned on, pip bootstrapped (get-pip.py), the packages installed, UnityPy imported once — then swapped in as
@@ -75,7 +74,8 @@ export async function installPython({ onProgress = () => {}, signal } = {}) {
       const url = `https://www.python.org/ftp/python/${PY_VERSION}/python-${PY_VERSION}-embed-amd64.zip`, pz = pins().python;
       await downloadFile(url, zip, { signal, expect: pz?.version === PY_VERSION && pz.url === url ? pz : null,
         onProgress: (got, total) => onProgress(total ? Math.round((got / total) * 20) : 5, "python") });
-      execFileSync(winTar(), ["-xf", zip, "-C", tmp], { windowsHide: true });
+      const t = unpackCall(zip, tmp);
+      execFileSync(t.cmd, t.args, t.opts);
       fs.rmSync(zip, { force: true });
       const pth = fs.readdirSync(tmp).find((f) => /^python\d+\._pth$/i.test(f));
       if (!pth) throw new Error("the embeddable Python has no ._pth file");

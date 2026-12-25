@@ -14,7 +14,7 @@ import { listenLoopback } from "../src/server/port.mjs";
 
 const WIN = process.platform === "win32";
 let srv, base, latest = { status: 200, body: null }, hits = 0, zipBuf, zipSha;
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lf-update-"));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lf-update-тека-游戏-"));
 const mkRoot = (name, version = "0.9.0") => {
   const root = path.join(tmp, name);
   fs.mkdirSync(path.join(root, "runtime", "node"), { recursive: true });
@@ -40,7 +40,7 @@ before(async () => {
   zipBuf = fs.readFileSync(tmpZip);
   zipSha = crypto.createHash("sha256").update(zipBuf).digest("hex");
   srv = http.createServer((req, res) => {
-    if (req.url === "/repos/Zoyberlo/LocaForge-releases/releases/latest") {
+    if (req.url === "/repos/LocaForgeUA/LocaForge/releases/latest") {
       hits++;
       res.writeHead(latest.status, { "Content-Type": "application/json" });
       return res.end(JSON.stringify(latest.body || {}));

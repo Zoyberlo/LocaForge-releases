@@ -10,6 +10,7 @@ import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { ROOT } from "../root.mjs";
 import { downloadFile } from "../download.mjs";
+import { unpackCall } from "../unpack.mjs";
 import { pins, pinnedAsset, pinnedFirst } from "../pins.mjs";
 import { detectGpu } from "../translate/ollama-manage.mjs";
 
@@ -96,14 +97,11 @@ async function githubJson(url) {
   if (!r.ok) throw new Error(`GitHub API ${r.status} (${url})`);
   return r.json();
 }
-// Windows' own bsdtar by its full path: Git's GNU tar earlier on PATH can't read a zip and takes "C:\…" for host:file —
-// as python.mjs (decisions.md → the Python install; inventory 32)
-const winTar = () => { if (process.platform !== "win32") return "tar"; const t = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"); return fs.existsSync(t) ? t : "tar"; };
 /** Unpack a .zip / .tar.* into `dir` with the system tar (bsdtar on Windows 10+ reads zip too). */
 function unpack(archive, dir) {
   fs.mkdirSync(dir, { recursive: true });
   return new Promise((resolve, reject) => {
-    const cp = spawn(winTar(), ["-xf", archive, "-C", dir], { windowsHide: true });
+    const t = unpackCall(archive, dir), cp = spawn(t.cmd, t.args, t.opts);
     let err = "";
     cp.stderr.on("data", (d) => (err += d));
     cp.on("error", (e) => reject(new Error("tar not found: " + e.message)));

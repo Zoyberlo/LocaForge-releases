@@ -1,6 +1,6 @@
-// Updates (roadmap F3; the author's calls 2026-10-10: one click, a check once a day with a switch, releases in the PUBLIC
-// repository Zoyberlo/LocaForge-releases; the code itself is free software, GPL-3.0-or-later — the author's call 2026-10-11;
-// its public home is SOURCE_REPO, one snapshot per release — the author's call 2026-12-11, scripts/publish-source.mjs).
+// Updates (roadmap F3; the author's calls 2026-10-10: one click, a check once a day with a switch, releases in a PUBLIC
+// repository). Since 2026-12-25 (the author's call) one public repository holds the builds, the code (GPL-3.0-or-later, one
+// snapshot per release — scripts/publish-source.mjs) and the reports: PUBLIC_REPO.
 // A release `v<version>` carries the portable build
 // `LocaForge-<version>-portable.zip` and its `.sha256`. A packaged Windows build (no .git, a runtime/ folder) downloads
 // it, checks the hash, unpacks it into update/stage and, on "Restart", copies it over itself — never touching the user's
@@ -12,13 +12,17 @@ import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { ROOT } from "./util.mjs";
 import { downloadFile } from "../download.mjs";
+import { unpackCall } from "../unpack.mjs";
 
-export const RELEASES_REPO = "Zoyberlo/LocaForge-releases";
-export const SOURCE_REPO = "Zoyberlo/LocaForge-source";           // the code (GPL-3.0-or-later): a build's source = tag v<version>
-export const SOURCE_URL = `https://github.com/${SOURCE_REPO}`;
+// The only place that names them. 0.9.0 asks the old name, Zoyberlo/LocaForge-releases: GitHub answers with this one as long as
+// nothing new takes that name (decisions.md → "One public repository").
+export const PUBLIC_REPO = "LocaForgeUA/LocaForge";               // a build's source = its tag v<version>
+export const SOURCE_URL = `https://github.com/${PUBLIC_REPO}`;
+export const SITE_REPO = "LocaForgeUA/locaforgeua.github.io";     // the project page (scripts/site.mjs)
+export const SITE_URL = "https://locaforgeua.github.io/";
 const DAY = 24 * 3600 * 1000;
 const api = () => process.env.LOCAFORGE_UPDATE_API || "https://api.github.com";    // tests point it at a local server
-const repo = () => process.env.LOCAFORGE_RELEASES || RELEASES_REPO;
+const repo = () => process.env.LOCAFORGE_RELEASES || PUBLIC_REPO;
 export const updateDir = (root = ROOT) => path.join(root, "update");
 
 /** Never overwritten or removed by an update: the user's data and what LocaForge downloaded for them. */
@@ -94,8 +98,6 @@ export async function checkUpdate({ force = false, root = ROOT, now = Date.now()
 export function resetUpdateCache() { cache = null; }
 
 const sha256File = (f) => crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex");
-// Windows' own tar (bsdtar) reads zip; a GNU tar earlier on PATH (Git's usr\bin) does not
-const tarExe = () => { const t = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"); return fs.existsSync(t) ? t : "tar"; };
 
 /**
  * Download the newer release, check its SHA-256, unpack it into update/stage and check it is that version of LocaForge →
@@ -120,7 +122,8 @@ export async function downloadUpdate({ info, onProgress = () => {}, signal, root
     if (sha256File(zip) !== want) throw new Error("the download is damaged (SHA-256 differs) — try again");
     onProgress(90);
     fs.mkdirSync(stage, { recursive: true });
-    execFileSync(tarExe(), ["-xf", zip, "-C", stage], { windowsHide: true });
+    const t = unpackCall(zip, stage);
+    execFileSync(t.cmd, t.args, t.opts);
     const top = fs.readdirSync(stage);                              // the portable zip holds one LocaForge\ folder
     const appDir = fs.existsSync(path.join(stage, "serve.mjs")) ? stage
       : top.length === 1 && fs.existsSync(path.join(stage, top[0], "serve.mjs")) ? path.join(stage, top[0]) : null;

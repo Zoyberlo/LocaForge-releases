@@ -516,7 +516,8 @@ static class Setup
                 if (got != sha.ToLowerInvariant()) { say("Шрифт завантажився не той, що очікувався, — його не встановлено. Текст TextMeshPro може показувати квадрати."); return; }
             }
             say("Розпаковую шрифт…");
-            var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "tar.exe"), "-xf \"" + archive + "\" -C \"" + tmp + "\" \"" + member + "\"");
+            var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "tar.exe"), "-xf \"" + Path.GetFileName(archive) + "\" \"" + member + "\"");
+            psi.WorkingDirectory = tmp;   // tar reads its command line in the PC's ANSI page: no user name of the temp folder in it (DEF-287)
             psi.UseShellExecute = false; psi.CreateNoWindow = true;
             using (var p = Process.Start(psi)) p.WaitForExit();
             string got2 = Abs(tmp, member);

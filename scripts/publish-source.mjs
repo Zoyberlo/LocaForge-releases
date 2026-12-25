@@ -1,6 +1,6 @@
-// Publish the source of a release to the PUBLIC code repository (the author's call 2026-12-11: «LocaForge-source»).
+// Publish the source of a release to the PUBLIC code repository (the author's call 2026-12-11; since 2026-12-25 it holds the builds too).
 // This repository stays private: its history holds the agents' knowledge base, internal plans and research, and old
-// commit e-mails. The public one, Zoyberlo/LocaForge-source (SOURCE_REPO), gets ONE commit per release, tagged
+// commit e-mails. The public one, LocaForgeUA/LocaForge (PUBLIC_REPO), gets ONE commit per release, tagged
 // v<version>: the files of the commit the build came from, minus what stays private (isPrivate: .agent/, .claude/,
 // every CLAUDE.md, and every file in docs/ that PUBLIC_DOCS doesn't list — a new doc is private until someone lists it).
 // The commit is made from git objects (nothing checked out, so file modes stay), its only parent is the public main,
@@ -9,7 +9,9 @@
 // public doc pointing at a private file; with --test (always with --publish) the tests run in an unpacked copy.
 // Without --publish it is a dry run that says what it would do: publishing is the author's call, every time.
 //
-//   node scripts/publish-source.mjs [--commit <rev>] [--test] [--keep <dir>] [--publish]
+//   node scripts/publish-source.mjs [--commit <rev>] [--test] [--keep <dir>] [--check] [--publish]
+//   --check: a dry run that ends with an error when something isn't ready; --tested: the tests of this commit's snapshot
+//   passed in the job before (the release workflow publishes in a job that installs nothing)
 //
 // A release: build → this script with --publish → scripts/release.mjs --publish (it checks the tag here holds the
 // snapshot of HEAD). .agent/processes/release.md has the whole order.
@@ -19,7 +21,7 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { ROOT } from "../src/root.mjs";
-import { RELEASES_REPO, SOURCE_REPO, SOURCE_URL } from "../src/server/update.mjs";
+import { PUBLIC_REPO, SOURCE_URL } from "../src/server/update.mjs";
 
 /** The docs that go public: the user guides and the guides for authors of configs and plugins. The rest of docs/
  *  (history, roadmap, research, strategy, audits, the beta checklist) stays private, and so does any doc added later
@@ -33,6 +35,7 @@ export function isPrivate(rel) {
   if (/^\.(agent|claude)(\/|$)/i.test(r)) return true;
   if (/(^|\/)CLAUDE\.md$/i.test(r)) return true;
   if (/^docs\//i.test(r)) return !PUBLIC_DOCS.includes(r.slice(5));
+  if (/^\.github\/workflows\/release\.ya?ml$/i.test(r)) return true;   // it releases from THIS repository; in the public one it would start too
   return false;
 }
 
@@ -93,8 +96,16 @@ export const maskEmail = (e) => `${e[0]}…@${e.split("@")[1]}`;
 const ere = (s) => s.replace(/[.[\](){}*+?|^$\\]/g, "\\$&");
 const list = (a, n = 5) => a.slice(0, n).join(", ") + (a.length > n ? ` … (+${a.length - n})` : "");
 
+/** The user-folder names that must not appear in a path: this PC's, and the author's from the private .agent/private-names.txt
+ *  (one a line) — on GitHub's machine the home folder is another one, and the check would look for nobody's name. */
+export function privateNames(cwd = ROOT) {
+  let kept = [];
+  try { kept = fs.readFileSync(path.join(cwd, ".agent", "private-names.txt"), "utf8").split(/\r?\n/).map((s) => s.trim()).filter((s) => s && !s.startsWith("#")); } catch { /* the public copy has none */ }
+  return [...new Set([path.basename(os.homedir()), ...kept])];
+}
+
 /** What keeps the snapshot tree from going public (problems), and what is worth a look (notes).
- *  emails: the addresses that must not appear; homeName: this PC's user-folder name; privatePaths: what was dropped. */
+ *  emails: the addresses that must not appear; homeName: a user-folder name, or several; privatePaths: what was dropped. */
 export function checkSnapshot(tree, { cwd = ROOT, emails = [], homeName = "", privatePaths = [] } = {}) {
   const problems = [], notes = [];
   const grep = (args, paths = []) => (git(["grep", "-I", ...args, tree, "--", ...paths], { cwd, allowFail: true }) || "")
@@ -108,9 +119,9 @@ export function checkSnapshot(tree, { cwd = ROOT, emails = [], homeName = "", pr
     const hits = grep(["-l", "-i", "-F", "-e", e]);
     if (hits.length) problems.push(`it names the e-mail ${maskEmail(e)}: ${list(hits)}`);
   }
-  if (homeName.length >= 3) {
-    const hits = grep(["-l", "-i", "-E", "-e", `(users|home)[/\\\\]+${ere(homeName)}([^A-Za-z0-9._-]|$)`]);
-    if (hits.length) problems.push(`it names this PC's user folder (${homeName}): ${list(hits)}`);
+  for (const name of [homeName].flat().filter((n) => n.length >= 3)) {
+    const hits = grep(["-l", "-i", "-E", "-e", `(users|home)[/\\\\]+${ere(name)}([^A-Za-z0-9._-]|$)`]);
+    if (hits.length) problems.push(`it names a user folder (${name}): ${list(hits)}`);
   }
   const docNames = privatePaths.filter((p) => /^docs\//i.test(p)).map((p) => path.posix.basename(p));
   // .agent/ and .claude/ of this repository, not a home folder's (`~/.claude/skills` is where an agent keeps skills)
@@ -152,7 +163,7 @@ function main() {
   const all = treeEntries(sha);
   const dropped = all.filter((e) => isPrivate(e.path)).map((e) => e.path);
   const tree = snapshotTree(sha);
-  const { problems, notes } = checkSnapshot(tree, { emails: privateEmails(), homeName: path.basename(os.homedir()), privatePaths: dropped });
+  const { problems, notes } = checkSnapshot(tree, { emails: privateEmails(), homeName: privateNames(), privatePaths: dropped });
 
   const name = (git(["config", "user.name"], { allowFail: true }) || "").trim();
   const email = (git(["config", "user.email"], { allowFail: true }) || "").trim();
@@ -165,31 +176,38 @@ function main() {
   // the public repository, only read
   let visibility = null;
   try {
-    visibility = execFileSync("gh", ["repo", "view", SOURCE_REPO, "--json", "visibility", "--jq", ".visibility"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    visibility = execFileSync("gh", ["repo", "view", PUBLIC_REPO, "--json", "visibility", "--jq", ".visibility"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch { /* not there, or gh missing */ }
   let parent = null;
-  if (!visibility) problems.push(`${SOURCE_REPO} doesn't exist or isn't reachable: create it (the author's step), gh repo create ${SOURCE_REPO} --public`);
-  else if (visibility !== "PUBLIC") problems.push(`${SOURCE_REPO} is ${visibility.toLowerCase()}`);
+  if (!visibility) problems.push(`${PUBLIC_REPO} doesn't exist or isn't reachable: create it (the author's step), gh repo create ${PUBLIC_REPO} --public`);
+  else if (visibility !== "PUBLIC") problems.push(`${PUBLIC_REPO} is ${visibility.toLowerCase()}`);
   else {
     const refs = (git(["ls-remote", sourceGit, "refs/heads/main", `refs/tags/${tag}`], { env: NO_PROMPT, allowFail: true }) || "")
       .split("\n").filter(Boolean).map((l) => l.split(/\s+/));
-    if (refs.some((r) => r[1] === `refs/tags/${tag}`)) problems.push(`${SOURCE_REPO} already has ${tag}`);
+    if (refs.some((r) => r[1] === `refs/tags/${tag}`)) {
+      git(["fetch", "--no-tags", "--quiet", sourceGit, `refs/tags/${tag}`], { env: NO_PROMPT });
+      if (publish && git(["rev-parse", "FETCH_HEAD^{tree}"]).trim() === tree) {   // a run that stopped later is started again
+        console.log(`${PUBLIC_REPO} already has ${tag} with exactly these files`);
+        return;
+      }
+      problems.push(`${PUBLIC_REPO} already has ${tag}`);
+    }
     parent = refs.find((r) => r[1] === "refs/heads/main")?.[0] || null;
     if (parent) {
       git(["fetch", "--no-tags", "--quiet", sourceGit, "refs/heads/main"], { env: NO_PROMPT });
-      if (git(["rev-parse", "FETCH_HEAD"]).trim() !== parent) die(`${SOURCE_REPO}'s main moved while it was read — run again`);
-      if (git(["rev-parse", `${parent}^{tree}`]).trim() === tree) problems.push(`nothing changed since ${SOURCE_REPO}'s last snapshot`);
+      if (git(["rev-parse", "FETCH_HEAD"]).trim() !== parent) die(`${PUBLIC_REPO}'s main moved while it was read — run again`);
+      if (git(["rev-parse", `${parent}^{tree}`]).trim() === tree) problems.push(`nothing changed since ${PUBLIC_REPO}'s last snapshot`);
     }
   }
 
   const subject = git(["log", "-1", "--format=%s", sha]).trim();
-  console.log(`LocaForge ${version} → ${SOURCE_REPO} ${tag}`);
+  console.log(`LocaForge ${version} → ${PUBLIC_REPO} ${tag}`);
   console.log(`  from ${sha.slice(0, 7)} «${subject}»`);
   console.log(`  ${all.length - dropped.length} files public, ${dropped.length} stay private: ${dropSummary(dropped)}`);
-  console.log(`  parent: ${parent ? parent.slice(0, 7) + ` (${SOURCE_REPO} main)` : "none — the first snapshot"} · tree ${tree.slice(0, 7)}`);
+  console.log(`  parent: ${parent ? parent.slice(0, 7) + ` (${PUBLIC_REPO} main)` : "none — the first snapshot"} · tree ${tree.slice(0, 7)}`);
   for (const n of notes) console.log(`  note: ${n}`);
 
-  if (has("--test") || publish) {
+  if (has("--test") || (publish && !has("--tested"))) {
     const keep = opt("--keep") ? path.resolve(opt("--keep")) : null;
     if (keep && fs.existsSync(keep) && fs.readdirSync(keep).length) die(`${keep} is not empty`);
     const dir = keep || fs.mkdtempSync(path.join(os.tmpdir(), `lf-source-${version}-`));
@@ -214,13 +232,14 @@ function main() {
   if (problems.length) console.log(problems.map((p) => `  NOT READY — ${p}`).join("\n"));
   if (!publish) {
     console.log("Dry run — nothing published. Add --publish to push the snapshot.");
+    if (has("--check") && problems.length) process.exit(1);   // for the release workflow: not ready = red
     return;
   }
   if (dirty) problems.push("commit first: this checkout has uncommitted changes");
   if (problems.length) die("nothing published");
 
   const date = git(["log", "-1", "--format=%cI", sha]).trim();
-  const message = `LocaForge ${version}\n\nThe source of the release ${tag}: https://github.com/${RELEASES_REPO}/releases/tag/${tag}\n`;
+  const message = `LocaForge ${version}\n\nThe source of the release ${tag}: https://github.com/${PUBLIC_REPO}/releases/tag/${tag}\n`;
   const commit = git(["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-F", "-"], { input: message,
     env: { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_AUTHOR_DATE: date, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email } }).trim();
   // only the snapshot itself goes out: no commit of this repository's history rides along
@@ -228,7 +247,7 @@ function main() {
   if (outgoing.length !== 1 || outgoing[0] !== commit) die("the snapshot would carry other commits: nothing pushed");
   execFileSync("git", ["push", sourceGit, `${commit}:refs/heads/main`, `${commit}:refs/tags/${tag}`], { cwd: ROOT, stdio: "inherit", env: { ...process.env, ...NO_PROMPT } });
   const back = (git(["ls-remote", sourceGit, `refs/tags/${tag}`], { env: NO_PROMPT, allowFail: true }) || "").split(/\s+/)[0];
-  if (back !== commit) die(`pushed, but ${SOURCE_REPO}'s ${tag} reads back as ${back || "nothing"}, not ${commit.slice(0, 7)}`);
+  if (back !== commit) die(`pushed, but ${PUBLIC_REPO}'s ${tag} reads back as ${back || "nothing"}, not ${commit.slice(0, 7)}`);
   console.log(`Published: ${SOURCE_URL}/tree/${tag} (${commit.slice(0, 7)}, read back)`);
 }
 
