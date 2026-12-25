@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { libraryPathsOf, parseAcfText } from "../src/detect/steam.mjs";
-import { unityClaim, godotClaim, quickUnity, quickGodot, findUnityDataDir } from "../src/detect/engine.mjs";
+import { unityClaim, godotClaim, quickUnity, quickUnreal, quickGodot, findUnityDataDir, detectEngine } from "../src/detect/engine.mjs";
 import { detectGodotLocalization } from "../src/detect/godot-localization.mjs";
 import { detectLocalization } from "../src/detect/unity-localization.mjs";
 import { recoGodot } from "../src/detect/reco.mjs";
@@ -44,6 +44,17 @@ test("inventory 18 #1 / #8: an appmanifest's non-ASCII installdir and an escaped
   const acf = Buffer.from('"AppState"\n{\n\t"appid"\t\t"1002"\n\t"name"\t\t"The \\"Best\\" Gäme™"\n\t"installdir"\t\t"Ünïcode Gäme"\n\t"buildid"\t\t"77"\n}\n', "utf8");
   const a = parseAcfText(acf.toString("utf8"));
   assert.deepEqual(a, { appid: "1002", name: 'The "Best" Gäme™', installDir: "Ünïcode Gäme", buildid: "77" });
+});
+
+// ── a Unity app beside an Unreal game ──
+test("DEF-280: a Unity art book one level down doesn't make an Unreal game Unity (Echoes of Aincrad)", () => {
+  const bonus = { "Bonus Contents App/Bonus Contents App_Data/globalgamemanagers": "6000.0.59f2", "Bonus Contents App/Bonus Contents App_Data/Managed/a.dll": "", "Bonus Contents App/UnityPlayer.dll": "" };
+  const ue = game({ "EoA.exe": "MZ", "EoA/Content/Paks/pakchunk0-WindowsClient.pak": "", "EoA/Binaries/Win64/EoA-Win64-Shipping.exe": "MZ", ...bonus });
+  assert.equal(unityClaim(ue), null);
+  assert.equal(quickUnity(ue), null);
+  assert.equal(quickUnreal(ue), "Unreal");
+  assert.equal(detectEngine(ue).engine.name, "Unreal");
+  assert.equal(quickUnity(game(bonus)), "Unity", "without an Unreal project beside it, a nested build is still the game");
 });
 
 // ── the quick tags agree with the claims (#2) ──

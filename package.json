@@ -1,6 +1,6 @@
 {
   "name": "locaforge",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Detects a game's engine + localization system, extracts text, translates it (Google or a local Ollama LLM with a glossary), and installs the translation back. Supports Unity and Unreal (incl. AES-encrypted paks).",
   "type": "module",
   "bin": {

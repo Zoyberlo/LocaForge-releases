@@ -43,13 +43,23 @@ const versioned = (v) => (appid) => { const c = readFonts(appid); return c?.v ==
 /** The game fonts' Ukrainian letter forms for an IL2CPP game's separate locale (DEF-269): read from the fonts the last
  *  fonts scan kept (`../../fonts/forms.mjs`) — no scan, none (the fonts as they are). The Mono plugin has no GlyphForms yet. */
 const unityFontForms = (appid, el) => (el?.il2cpp ? gameFontForms(appid, versioned(UNITY_FONTS_V)(appid)?.rows || []) : []);
-/** The replacement files for the fonts the user chose (`b.fonts`: paths) — scanned first when there is no scan yet. */
+/** The replacement files for the fonts the user chose (`b.fonts`: paths) — scanned first when there is no scan yet — and for
+ *  the person's own font files (src/fonts/own.mjs), which every install and package takes (`b.noOwnFonts` = none) and
+ *  which go before the free donor. An own font whose game font is gone (an update) is refused by name: the scan is read
+ *  again first, since the cache may be of another build. */
 async function chosenFonts(b, a, keyHex) {
-  const want = Array.isArray(b.fonts) ? new Set(b.fonts.map((p) => String(p).toLowerCase())) : null;
-  if (!want?.size) return [];
-  const { scanUnrealFonts, fontReplacementFiles } = await import("../../unreal/fonts.mjs");
-  const rows = ueFonts(b.appid)?.rows || scanUnrealFonts(a.root, keyHex);
-  return fontReplacementFiles(rows.filter((r) => want.has(r.path.toLowerCase())));
+  const { ownFonts, ownFontBytes } = await import("../../fonts/own.mjs");
+  const own = b.noOwnFonts === true ? [] : ownFonts(b.appid), ownPaths = new Set(own.map((f) => f.path.toLowerCase()));
+  const want = new Set((Array.isArray(b.fonts) ? b.fonts : []).map((p) => String(p).toLowerCase()).filter((p) => !ownPaths.has(p)));
+  if (!want.size && !own.length) return [];
+  const { scanUnrealFonts, fontReplacementFiles, ownReplacementFiles } = await import("../../unreal/fonts.mjs");
+  const at = (rows, p) => rows.find((r) => r.path.toLowerCase() === p.toLowerCase());
+  let rows = ueFonts(b.appid)?.rows || scanUnrealFonts(a.root, keyHex);
+  if (own.some((f) => !at(rows, f.path))) rows = scanUnrealFonts(a.root, keyHex);
+  const gone = own.filter((f) => !at(rows, f.path));
+  if (gone.length) throw Object.assign(new Error(`the game no longer has the font your file replaces: ${gone.map((f) => `${f.path} (${f.name})`).join(", ")} — take your font off it`), { code: "own-font-gone" });
+  return [...await fontReplacementFiles(rows.filter((r) => want.has(r.path.toLowerCase()))),
+    ...ownReplacementFiles(own.map((font) => ({ row: at(rows, font.path), font, bytes: ownFontBytes(b.appid, font) })))];
 }
 
 /** Stage E: the project's edited textures as a staging step for the Unity install / package (src/textures/store.mjs —
@@ -312,10 +322,12 @@ export function registerBuiltinServices(host) {
         const r = installUnreal(a.root, keyData?.key || "", map, { targetCulture: slot, paksDir: a.unreal?.paksDir, sourceCulture: store.getGame(b.appid)?.source, extraFiles });
         markCheck(b.appid, !!b.pseudo);
         logLine(`install: ${r.pak} (${r.count} strings, culture ${r.targetCulture}${r.locmeta?.length ? `, added to ${r.locmeta.length} .locmeta` : ""}${r.fonts ? `, ${r.fonts} font(s) replaced` : ""}${b.pseudo ? ", pseudo-translation" : ""})`);
-        return r;
+        const own = extraFiles.filter((f) => f.own).map((f) => ({ font: f.path, file: f.donor }));
+        return own.length ? { ...r, ownFonts: own } : r;
       });
       return { installing: true };
     },
+    ownFonts: true,                                                      // a person's own font file may stand for a game font
     async uninstall(b) {
       const a = b.analysis || {};
       const { removeUnrealPak } = await import("../../unreal/pakinstall.mjs");
@@ -335,14 +347,18 @@ export function registerBuiltinServices(host) {
       const a = b.analysis || {};
       const keyData = store.getAesKey(b.appid);
       if (a?.localization?.encrypted && !keyData?.key) return { needKey: true };
-      const { scanUnrealFonts, defaultReplacements } = await import("../../unreal/fonts.mjs");
+      const { scanUnrealFonts, scanInlineFonts, defaultReplacements } = await import("../../unreal/fonts.mjs");
       const { keepFont } = await import("../../fonts/game.mjs");
-      const rows = scanUnrealFonts(a.root, keyData?.key || "", { onP, keep: (bytes) => keepFont(b.appid, bytes) });
-      const result = { v: UE_FONTS_V, at: Date.now(), buildid: store.getGame(b.appid)?.buildid || null, rows, defaults: defaultReplacements(rows) };
+      const keep = (bytes) => keepFont(b.appid, bytes), half = (from) => (i, n) => onP?.(from + (n ? i / n : 1) * 50, 100);
+      const rows = scanUnrealFonts(a.root, keyData?.key || "", { onP: half(0), keep });
+      // the fonts inside the game's packages (DEF-282): a list of their own — shown, never replaced
+      const inl = scanInlineFonts(a.root, keyData?.key || "", { onP: half(50), keep });
+      const result = { v: UE_FONTS_V, at: Date.now(), buildid: store.getGame(b.appid)?.buildid || null, rows, inline: inl.fonts, unread: inl.unread, locked: inl.locked, defaults: defaultReplacements(rows) };
       if (store.getGame(b.appid)) writeFileAtomic(fontsCache(b.appid), JSON.stringify(result));
       return result;
     },
-    cachedFonts({ appid }) { return ueFonts(appid); },
+    // `old` = a scan from before the packages' own fonts were read (2026-12-23): still good for an install, read again to show
+    cachedFonts({ appid }) { const c = ueFonts(appid); return c && !c.inline ? { ...c, old: true } : c; },
     // the player package: our _P.pak (+ the empty IoStore pair on UE 5.6+) at its place under the game folder
     async package(b, { stageDir }) {
       const a = b.analysis || {};
@@ -358,9 +374,15 @@ export function registerBuiltinServices(host) {
       const relPaks = posixRel(a.root, p.paksDir);
       for (const o of p.outputs) put(path.join(stageDir, "files"), `${relPaks}/${o.name}`, o.data);
       const { DONOR, donorLicense } = await import("../../fonts/donors.mjs");
+      // an own font's rights: what its file says of them goes along; the right to share it is the person's to know
+      const { ownFonts, ownFontBytes, fontRights } = await import("../../fonts/own.mjs");
+      const own = ownFonts(b.appid).filter((f) => fonts.some((x) => x.own && x.path.toLowerCase() === f.path.toLowerCase()));
+      const rights = new Map(own.map((f) => [f.id, { name: f.name, text: fontRights(ownFontBytes(b.appid, f), f.name) }]));
+      const safe = (s) => s.replace(/[\\/:*?"<>|]+/g, "_");
       return { count: p.count, slot: p.targetCulture, play: /^uk([-_]|$)/i.test(p.targetCulture) ? "culture" : "slot", check: [relPaks],
-        fontsReplaced: fonts.map((f) => ({ was: f.was, donor: DONOR.family })),
-        notices: fonts.length ? [{ name: `licenses/${DONOR.family} — OFL.txt`, data: await donorLicense() }] : [] };
+        fontsReplaced: fonts.map((f) => ({ was: f.was, donor: f.own ? f.donor : DONOR.family, ...(f.own ? { own: true } : {}) })),
+        notices: [...(fonts.some((f) => !f.own) ? [{ name: `licenses/${DONOR.family} — OFL.txt`, data: await donorLicense() }] : []),
+          ...[...rights].filter(([, r]) => r.text).map(([id, r]) => ({ name: `licenses/${safe(r.name)} (${id.slice(0, 6)}).txt`, data: Buffer.from("\uFEFF" + r.text, "utf8") }))] };
     },
   });
   // The Godot install's undo data (the slot's original bytes) lives OUTSIDE projects/<appid>/: "Reset game data" deletes

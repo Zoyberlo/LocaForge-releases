@@ -311,12 +311,13 @@ export function commentLine(appid, locale, file, key, op) {
 
 // Checks (roadmap B3) per target language (qa-<locale>.json): the game's typography policy (apostrophe, quotes, dash —
 // src/qa/checks.mjs; null = the language's defaults) and the issues the translator dismissed in a line
-// (`ignore["file|key"]` = [kind]). Part of the project's copies.
+// (`ignore["file|key"]` = [kind]). Part of the project's copies. `getQa` adds the game's own marks (`markup`, game.json —
+// a description's): checks.mjs `policyFor` puts them into the rules; they are never saved here.
 const qaPath = (appid, locale) => path.join(paths(appid).dir, `qa-${safeSeg(locale)}.json`);
 export function getQa(appid, locale) {
   const q = readJSON(qaPath(appid, locale)) || {};
   return { policy: q.policy && typeof q.policy === "object" ? q.policy : null, ignore: q.ignore && typeof q.ignore === "object" ? q.ignore : {},
-    hints: q.hints === true };
+    hints: q.hints === true, ...(getGame(appid)?.markup ? { markup: getGame(appid).markup } : {}) };
 }
 // `hints` = the Russianism check's dictionary hints shown for this game (off by default — src/qa/ruhints.mjs)
 export function setQa(appid, locale, { policy, ignore, hints } = {}) {
@@ -399,6 +400,7 @@ export function setSource(appid, name, ex) {
     ...(oldGame?.sourceOverride ? { sourceOverride: oldGame.sourceOverride } : {}),
     ...(ex.sourceGuessed ? { sourceGuessed: true } : {}),
     ...(ex.blocks && typeof ex.blocks === "object" ? { blocks: ex.blocks } : {}),   // a description's block defaults (B10)
+    ...(Array.isArray(ex.markup) && ex.markup.length ? { markup: ex.markup } : {}),   // and its game's own marks (src/qa/checks.mjs)
     ...(diff ? { diff: { ...diff, at: Date.now(), fromBuild: oldGame.buildid || null, toBuild: buildid } } : {}) });
   return diff;
 }

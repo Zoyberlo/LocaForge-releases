@@ -15,6 +15,7 @@
 #   `overlay: false`): LocaForge's own plugin is the whole translation. RESULT.overlay says which it was.
 # A game that ships its own MonoMod in <Game>_Data/Managed (Haste) gets Doorstop's DLL search path override in the
 # staged doorstop_config.ini (see DOORSTOP_* below) — RESULT.doorstopOverride says what was done.
+# BepInEx 6's .NET runtime in dotnet/ is swapped for the last .NET 6 (see DOTNET_* below) — RESULT.dotnet says what was done.
 # Emits: PROGRESS <done> <total>  and  RESULT {json}
 import sys, os, json, io, re, glob, shutil, zipfile, hashlib, urllib.request, traceback
 
@@ -50,6 +51,24 @@ PINNED = {
     FALLBACK["xuat_il2cpp"]: (761721, "639392d3ee3c7542cca98c6c04b384deee4961fe965f3d80a4d9c8413884a0f3"),
     TMP_FONTS_URL: (134844329, "889e963fb9dbd4b64927e0adf5d9060e1d0fb9d6bceb0c407d0597643e2b54ec"),
 }
+
+# BepInEx 6 (BepInExPack_IL2CPP 6.0.755) brings the .NET 6.0.7 runtime (July 2022) in dotnet/: Doorstop starts BepInEx on
+# it (doorstop_config.ini: coreclr_path = dotnet\coreclr.dll, corlib_dir = dotnet). .NET 6 fixed 40 CVEs after 6.0.7,
+# and its deps.json says 6.0.7 to any dependency scanner: LBK marked the Windblown archive «В архіві є файл із відомою
+# вразливістю» (2026-12-15). The author's decision (2026-12-15): the runtime's files are swapped for the same files of the
+# last .NET 6, 6.0.36 (2024-11-12, the end of 6.0's support), from Microsoft's own zip. Only the files BepInEx ships are
+# taken: BepInEx leaves out the zip's api-ms-win-*.dll forwarders, ucrtbase.dll and createdump.exe. BepInEx's own
+# libraries in dotnet/ (Microsoft.Extensions.*, Microsoft.Bcl.AsyncInterfaces) stay. A newer major (.NET 8, 10) is not
+# taken: BepInEx 6's MonoMod is built for .NET 6. decisions.md → "BepInEx 6 runs on .NET 6.0.36".
+DOTNET_VERSION = "6.0.36"
+DOTNET_URL = f"https://builds.dotnet.microsoft.com/dotnet/Runtime/{DOTNET_VERSION}/dotnet-runtime-{DOTNET_VERSION}-win-x64.zip"
+DOTNET_SHARED = f"shared/Microsoft.NETCore.App/{DOTNET_VERSION}/"      # the runtime's files in Microsoft's zip
+DOTNET_EXTRA = ("LICENSE.txt", "ThirdPartyNotices.txt")                 # from the zip's root into dotnet/ too (MIT asks for them)
+DOTNET_DEPS = "Microsoft.NETCore.App.deps.json"
+DOTNET_PACK = "Microsoft.NETCore.App.Runtime.win-x64/"                  # the deps.json key: <pack>/<version>
+DOTNET_DAC = "mscordaccore_amd64_amd64_"                                # the debugger's DAC, named after the runtime's build
+# measured on the file 2026-12-15; its SHA-512 matched Microsoft's (release-metadata/6.0/releases.json, 935db5c6…7f4bf2)
+PINNED[DOTNET_URL] = (33057872, "c077ccc342c5571ceb7a3c06d1dfbc99b989ed5a6e0f3a0b0b450531c1259615")
 
 def log(m): sys.stderr.write("[install] " + m + "\n")
 
@@ -133,6 +152,131 @@ def bepinex_strip(data):
             i = parts.index("BepInExPack")
             return "/".join(parts[:i + 1]) + "/"
     return None
+
+def runtime_version(dotnet_dir):
+    """The .NET runtime version a dotnet/ folder's deps.json declares ("6.0.7"); None without one."""
+    try:
+        with open(os.path.join(dotnet_dir, DOTNET_DEPS), encoding="utf-8-sig") as f: deps = json.load(f)
+        for target in (deps.get("targets") or {}).values():
+            for key in (target or {}):
+                if key.startswith(DOTNET_PACK): return key[len(DOTNET_PACK):]
+    except (OSError, ValueError, AttributeError): pass
+    return None
+
+def runtime_files(dotnet_dir):
+    """The runtime's own files in a dotnet/ folder: what its deps.json lists (runtime + native), the deps.json itself,
+    .version and the runtimeconfig — the ones present. The rest of the folder is BepInEx's (Microsoft.Extensions.*…)."""
+    with open(os.path.join(dotnet_dir, DOTNET_DEPS), encoding="utf-8-sig") as f: deps = json.load(f)
+    names = {DOTNET_DEPS, ".version", "Microsoft.NETCore.App.runtimeconfig.json"}
+    for target in deps["targets"].values():
+        for key, v in target.items():
+            if key.startswith(DOTNET_PACK):
+                for sec in ("runtime", "native"): names |= set((v.get(sec) or {}).keys())
+    present = set(os.listdir(dotnet_dir))
+    return sorted(n for n in names if n in present)
+
+def dotnet_older(version):
+    """Is `version` a .NET 6.0 before DOTNET_VERSION? (another major is never swapped: BepInEx built for it)"""
+    try: have, want = [tuple(int(x) for x in v.split(".")) for v in (version, DOTNET_VERSION)]
+    except (AttributeError, ValueError): return False
+    return len(have) == 3 and have[:2] == want[:2] and have < want
+
+def swap_dotnet(dotnet_dir, data):
+    """dotnet/'s runtime files → the same files of Microsoft's runtime zip `data` (each by its name; the DAC, named after
+    the build, by the zip's one), + DOTNET_EXTRA. Every file is read from the zip first: a zip that lacks one changes
+    nothing. Files the zip has and BepInEx left out stay out; BepInEx's own files stay. Read back: the deps.json must
+    say DOTNET_VERSION and each written file must be the zip's. → {"from", "to", "files"}; raises otherwise."""
+    old = runtime_version(dotnet_dir)
+    if not old: raise ValueError("dotnet/ has no .NET runtime deps.json")
+    z = zipfile.ZipFile(io.BytesIO(data))
+    new = {n[len(DOTNET_SHARED):]: n for n in z.namelist()
+           if n.startswith(DOTNET_SHARED) and not n.endswith("/") and "/" not in n[len(DOTNET_SHARED):]}
+    dac = [n for n in new if n.lower().startswith(DOTNET_DAC)]
+    plan = {}                                            # dotnet/'s name → the zip's name
+    for n in runtime_files(dotnet_dir):
+        if n in new: plan[n] = new[n]
+        elif n.lower().startswith(DOTNET_DAC) and len(dac) == 1: plan[n] = new[dac[0]]
+        else: raise ValueError(f"the .NET {DOTNET_VERSION} runtime zip has no {n}")
+    names = set(z.namelist())
+    for n in DOTNET_EXTRA:
+        if n not in names: raise ValueError(f"the .NET {DOTNET_VERSION} runtime zip has no {n}")
+    blobs = {os.path.basename(src): z.read(src) for src in list(plan.values()) + list(DOTNET_EXTRA)}
+    for n, src in plan.items():                          # a name that changes (the DAC) goes; the rest is written over
+        if os.path.basename(src) != n: os.remove(os.path.join(dotnet_dir, n))
+    for name, b in blobs.items():
+        with open(os.path.join(dotnet_dir, name), "wb") as f: f.write(b)
+    for name, b in blobs.items():
+        with open(os.path.join(dotnet_dir, name), "rb") as f:
+            if f.read() != b: raise ValueError(f"dotnet/{name} reads back different from the zip's")
+    got = runtime_version(dotnet_dir)
+    if got != DOTNET_VERSION: raise ValueError(f"dotnet/ reads back as .NET {got}, not {DOTNET_VERSION}")
+    return {"from": old, "to": got, "files": len(blobs)}
+
+def runtime_zip(no_dl):
+    """Microsoft's pinned runtime zip: the cached one (`_fontcache/runtime/`, or LOCAFORGE_RUNTIME_CACHE) when it is the
+    pinned file, else downloaded and cached. None with --no-download and no cached copy."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    cache = os.environ.get("LOCAFORGE_RUNTIME_CACHE") or os.path.join(os.path.dirname(here), "_fontcache", "runtime")
+    path = os.path.join(cache, DOTNET_URL.rsplit("/", 1)[1])
+    if pinned_file(DOTNET_URL, path):
+        with open(path, "rb") as f: return f.read()
+    if no_dl: return None
+    log(f"downloading .NET {DOTNET_VERSION}: {DOTNET_URL}")
+    data = download_zip(DOTNET_URL)
+    try:
+        os.makedirs(cache, exist_ok=True)
+        with open(path + ".part", "wb") as f: f.write(data)
+        os.replace(path + ".part", path)                 # never a cut-off zip under the name
+    except OSError as e: log(f"the .NET zip was not cached: {e}")
+    return data
+
+def update_dotnet(dotnet_dir, no_dl):
+    """BepInEx 6's dotnet/ → DOTNET_VERSION when it holds an older .NET 6.0 → {"from", "to", "files"} (`kept`: why
+    nothing changed — "not-older" or "no-download"); raises when the swap can't be made."""
+    old = runtime_version(dotnet_dir)
+    if not dotnet_older(old): return {"from": old, "to": old, "files": 0, "kept": "not-older"}
+    data = runtime_zip(no_dl)
+    if data is None:
+        log(f"BepInEx's .NET {old} kept: --no-download and no cached .NET {DOTNET_VERSION}")
+        return {"from": old, "to": old, "files": 0, "kept": "no-download"}
+    r = swap_dotnet(dotnet_dir, data)
+    log(f"BepInEx's .NET {old} -> {r['to']} ({r['files']} files)")
+    return r
+
+# What a staged runtime carries that LocaForge's install never uses — left out of the tree we stage, so neither an install
+# nor a package (main or LBK zip) has it (the author, 2026-12-15: «треба все зайве поприбирати з архіву»):
+# - XUnity's online translators (Translators/: Google, DeepL, Baidu, Papago, Yandex… and their out-of-process FullNET
+#   helpers). Our config's endpoint is empty, so LocaForge never machine-translates in the game. Among them is the file
+#   SecureAge flags (Common.ExtProtocol.dll).
+# - The developers' docs: XUnity's README, BepInEx's IntelliSense *.xml.
+# - From BepInEx 6's .NET: the native MsQuic (QUIC / HTTP/3, off in .NET 6; 1.9.1 has 8 advisories), and what only a
+#   debugger or a crash dump loads (mscordbi, dbgshim, the DAC, DiaSymReader).
+# System.Net.Quic.dll (managed) stays: System.Net.Http's code refers to it, and BepInEx 6 fetches the Unity libraries
+# over HTTP on its first start. Only from a tree WE stage — never a game's own files.
+# decisions.md → "The runtime carries only what it uses".
+UNUSED = ["BepInEx/plugins/XUnity.AutoTranslator/Translators/", "BepInEx/plugins/README (AutoTranslator).md",
+          "BepInEx/core/*.xml", "dotnet/msquic.dll", "dotnet/mscordbi.dll", "dotnet/dbgshim.dll", "dotnet/mscordaccore.dll",
+          f"dotnet/{DOTNET_DAC}*.dll", "dotnet/Microsoft.DiaSymReader.Native.amd64.dll"]
+
+def has_xunity(game_dir):
+    """XUnity.AutoTranslator is in the game: its core DLL, not just its folder. XUnity makes an empty Translators/ there
+    whenever the game runs, and that stays after our removal: the folder alone made a reinstall leave XUnity out (DEF-278)."""
+    return os.path.isfile(os.path.join(game_dir, "BepInEx", "plugins", "XUnity.AutoTranslator", "XUnity.AutoTranslator.Plugin.Core.dll"))
+
+def drop_unused(stage):
+    """UNUSED out of a staged tree → the paths removed ("/"-separated, relative to it), sorted."""
+    gone = []
+    rel = lambda p: os.path.relpath(p, stage).replace(os.sep, "/")
+    for pat in UNUSED:
+        if pat.endswith("/"):
+            d = os.path.join(stage, *pat.rstrip("/").split("/"))
+            if os.path.isdir(d):
+                gone += [rel(os.path.join(r, f)) for r, _ds, fs in os.walk(d) for f in fs]
+                shutil.rmtree(d)
+            continue
+        for p in glob.glob(os.path.join(glob.escape(stage), *pat.split("/"))):
+            if os.path.isfile(p): os.remove(p); gone.append(rel(p))
+    return sorted(gone)
 
 _YARN_SELF_CLOSING = re.compile(r"(?<!\\)\[[^\[\]\n]*/\][ \t]?")     # [thought/] — and one space after it, as Yarn trims
 _YARN_MARKER = re.compile(r"(?<!\\)\[[^\[\]\n]*\]")
@@ -442,6 +586,15 @@ def main():
             bepinex_ok = bep_downloaded = True
         except Exception as e:
             errors.append(f"BepInEx download failed: {e}")
+    # BepInEx 6's .NET runtime → the last .NET 6 (DOTNET_* above): only in a tree WE stage (downloaded, or a runtime a
+    # caller staged before running this); a BepInEx already in the game keeps its own. A swap that fails = no BepInEx:
+    # the install refuses rather than put in the old runtime unsaid.
+    dotnet = None
+    ddir = os.path.join(out_dir, "dotnet")
+    if (bep_downloaded or out_dir != game_dir) and runtime_version(ddir):
+        try: dotnet = update_dotnet(ddir, no_dl)
+        except Exception as e:
+            errors.append(f".NET {DOTNET_VERSION} for BepInEx failed: {e}"); bepinex_ok = False; dotnet = {"error": str(e)}
     # The game ships its own MonoMod (Haste): Doorstop gets BepInEx\core first — only in the doorstop config WE put in
     # (the staged tree's: downloaded, or BepInEx's files a caller staged before running this). A BepInEx the game already
     # has keeps its own config: "game-has" (it has the override) or "not-ours" (it hasn't — that BepInEx won't load either).
@@ -457,7 +610,7 @@ def main():
         log(f"the game ships its own MonoMod ({', '.join(monomod)}): Doorstop's {DOORSTOP_KEY} = {DOORSTOP_VALUE} -> {state}")
     done += 1; print(f"PROGRESS {done} {total}", flush=True)
 
-    xuat_ok = overlay and not package and os.path.isdir(os.path.join(game_dir, "BepInEx", "plugins", "XUnity.AutoTranslator"))
+    xuat_ok = overlay and not package and has_xunity(game_dir)
     if overlay and not no_dl and not xuat_ok:
         try:
             log(f"downloading XUAT: {xuat_url}")
@@ -466,6 +619,9 @@ def main():
             xuat_ok = True
         except Exception as e:
             errors.append(f"XUAT download failed: {e}")
+    # what the install never uses stays out (UNUSED above) — only from a staging tree, which holds nothing of the game's
+    unused = drop_unused(out_dir) if out_dir != game_dir else []
+    if unused: log(f"left out what the install never uses: {len(unused)} files")
     done += 1; print(f"PROGRESS {done} {total}", flush=True)
 
     # Cyrillic font: legacy text via OverrideFont=Arial (always); TextMeshPro: Unity 6 → the system Arial, older →
@@ -496,7 +652,8 @@ def main():
 
     emit_result({"il2cpp": il2cpp, "bepinex": bepinex_ok, "xuat": xuat_ok, "overlay": overlay,
                  "translations": n, "unityVersion": major, "tmpFont": (tmp_font or "Arial (system)") if overlay else None,
-                 "fontInstalled": font_ok, "fontFetch": font_fetch, "doorstopOverride": doorstop,
+                 "fontInstalled": font_ok, "fontFetch": font_fetch, "doorstopOverride": doorstop, "dotnet": dotnet,
+                 "unused": len(unused),
                  **({"xunityLanguage": {"set": {k: (target if k == "Language" else source) for k in xlang}, "was": xlang}} if xlang else {}),
                  "errors": errors})
 

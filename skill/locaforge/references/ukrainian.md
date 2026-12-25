@@ -94,7 +94,14 @@ but people use («доставка», «щупальце», «Схоже,», -ю
 
 A character, place or made-up term is written as the glossary says. Not in the glossary → transliterate by sound
 (Zoe → Зої, Geralt → Ґеральт), keep it the same everywhere, and tell the person so it can go into the glossary. Names
-of real things (controller buttons, key names, the game's own title, brand names) stay as the game writes them.
+of real things (the game's own title, brand names) stay as the game writes them.
+
+**Key names are never translated:** Space, Shift, Ctrl, Alt, Esc, Tab, Enter, LT, RB, A / B / X / Y stay in English, alone
+or inside a sentence («Утримуйте Shift, щоб бігти»). **A key's letter too:** "Press R" → «Натисніть R», never «К», the letter
+the same key types in the Ukrainian layout, and never a Cyrillic look-alike (Е, А, С for E, A, C). Players know them as
+they are printed. Look at what the word is first: "Enter" over a door is an action («Увійти»), "Delete" in a list of
+saves too («Видалити»), "Space" on a star map is space. The words around a key are translated as usual: «Утримуйте»,
+«Натисніть», «[Утримання]».
 
 ## Length
 

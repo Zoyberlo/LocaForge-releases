@@ -8,9 +8,9 @@ import crypto from "node:crypto";
 import * as store from "../translate/store.mjs";
 import { blockOf, effectiveRules, BLOCKS } from "../translate/blocks.mjs";
 import { glossaryForText, genderOfName } from "../translate/glossary.mjs";
-import { checkLine, checkProject, defaultPolicy, hasWords, letterRuns } from "../qa/checks.mjs";
+import { checkLine, checkProject, hasWords, isBracketText, letterRuns, minus, policyFor } from "../qa/checks.mjs";
 import { hintOpts } from "../qa/hintdata.mjs";
-import { MARKUP } from "../translate/mask.mjs";
+import { markupRe } from "../translate/mask.mjs";
 
 const SEP = String.fromCharCode(0);
 const GENDER = { m: "male", f: "female", n: "neuter" };
@@ -65,8 +65,9 @@ function open(appid, locale) {
   if (!game || game.sample || !store.getSource(appid)) return null;
   const view = store.buildView(appid, locale);
   if (!view?.files) return null;
+  const qa = store.getQa(appid, locale);
   return { game, view, rules: effectiveRules(game.blocks, store.getBlocks(appid)), glossary: store.getGlossary(appid),
-    policy: store.getQa(appid, locale).policy || defaultPolicy(locale),
+    policy: policyFor(qa, locale), ignore: qa.ignore,
     // the person's list of Russianisms (every game) joins the short list; the dictionaries' hints are the person's alone
     ruHints: hintOpts(locale, { hints: false }, store.getRuList(locale)) };
 }
@@ -129,7 +130,7 @@ export function packLines(appid, locale = "uk", o = {}) {
     picked.push(r); size += r.e.source.length;
   }
   const lines = picked.map(({ f, e, b, repeats, short }) => {
-    const marks = e.source.match(MARKUP) || [];
+    const marks = (e.source.match(markupRe(p.policy.markup)) || []).filter((m) => !isBracketText(m, p.policy));   // text in this game: translated, not copied
     const sg = GENDER[genderOfName(p.glossary, e.speaker)], lg = GENDER[genderOfName(p.glossary, e.listener)];
     return { id: lineId(f.file, e.key, e.source), text: e.source, group: f.file, ...(tellingKey(e.key) ? { key: e.key } : {}), block: b,
       state: stateOf(e), ...(e.target ? { current: e.target } : {}), ...(e.blank ? { blank: true } : {}),
@@ -156,13 +157,27 @@ export function packLines(appid, locale = "uk", o = {}) {
     glossary, before, lines, left: all.length - from - picked.length, total: all.length, ...(technical ? { technical } : {}) };
 }
 
+/** A new text's issues without what the person dismissed in the line (DEF-279, `/api/qa` → "Not an error"), as `problems`
+ *  leaves it out. `off` = the kinds dismissed, `now` = the issues of the line's text as it is. A dismissed `tags` /
+ *  `placeholders` covers only the marks that text already lacks or adds («[Утримання]» for "[Held]"): one more lost mark is
+ *  still an error, named alone. `russian` is never left out: an agent's ы э ъ ё stay refused. */
+function unsettled(issues, off, now) {
+  if (!off?.length) return issues;
+  return issues.flatMap((x) => {
+    if (x.kind === "russian" || !off.includes(x.kind)) return [x];
+    if (x.sev !== "error") return [];
+    const was = now.find((y) => y.kind === x.kind), missing = minus(x.missing, was?.missing || []), extra = minus(x.extra, was?.extra || []);
+    return missing.length || extra.length ? [{ ...x, missing, extra }] : [];
+  });
+}
+
 /**
  * An agent's translations. `b` = { agent?, items: [{ id, text, question?, variants? } | { id, blank: true, question?, variants? }], overwrite? }.
  * `variants` (roadmap B12) = up to 3 other texts for the person to choose from, shown under the line with its question.
  * Saved: only what passes —
  * the id is a line of the current text; the line isn't "not for translation"; it is empty or still "Machine" (a person's
  * or a proofread line only with `overwrite`, and then the project is copied first); no placeholder or tag of the game is
- * lost or added; no letter Ukrainian doesn't have in a Ukrainian line. Saved lines are "Machine", their origin
+ * lost or added, but for the ones the person dismissed in this line (`unsettled`); no letter Ukrainian doesn't have in a Ukrainian line. Saved lines are "Machine", their origin
  * `agent:<name>`; the same text of the same speaker fills its empty repeats; `question` becomes a question on the line.
  * `repeats: false` = save only the lines given (DEF-249); else a line of three words or more fills its empty repeats.
  * `copyTechnical: true` (+ `group`?) = every EMPTY technical line (`textKind`: no letters — "...", "-", "{0}",
@@ -196,7 +211,11 @@ export function applyLines(appid, locale = "uk", b = {}) {
     if (e.optional && blank) { no("empty"); continue; }
     if (!writable(e) && b.overwrite !== true) { no("protected", { state: stateOf(e) }); continue; }
     // a blank line answers only for the markup: a source with a placeholder or tag can't be left blank (an error, so refused)
-    const issues = checkLine(e.source, blank ? "" : text, { lang: locale, max: e.max, policy: p.policy, glossary: p.glossary, blank, ruHints: p.ruHints });
+    // what the person dismissed in the line counts for a new text of the SAME source: not for a blank, not for a stale line
+    const check = { lang: locale, max: e.max, policy: p.policy, glossary: p.glossary, ruHints: p.ruHints };
+    const off = !blank && !e.stale && e.target ? p.ignore?.[`${file}|${e.key}`] : null;
+    const now = off?.length ? checkLine(e.source, e.target, check) : [];
+    const issues = unsettled(checkLine(e.source, blank ? "" : text, { ...check, blank }), off, now);
     const broken = issues.filter((x) => x.sev === "error");
     if (broken.length) { no("markup", { lost: broken.flatMap((x) => x.missing || []), added: broken.flatMap((x) => x.extra || []) }); continue; }
     // ы э ъ ё in a Ukrainian line: the checks' `russian` kind (a warning in the editor) — for an agent, a refusal
@@ -214,7 +233,7 @@ export function applyLines(appid, locale = "uk", b = {}) {
       const drop = (reason, more) => dropped.push({ id, variant: v, reason, ...more });   // the line is saved; this variant not
       if (!q) { drop("needs-question"); continue; }
       if (variants.length >= 3) { drop("too-many"); continue; }
-      const vi = checkLine(e.source, v, { lang: locale, max: e.max, policy: p.policy, glossary: p.glossary, ruHints: p.ruHints });
+      const vi = unsettled(checkLine(e.source, v, check), off, now);
       const vb = vi.filter((x) => x.sev === "error");
       if (vb.length) { drop("markup", { lost: vb.flatMap((x) => x.missing || []), added: vb.flatMap((x) => x.extra || []) }); continue; }
       if (vi.some((x) => x.kind === "russian")) { drop("russian-letters"); continue; }
@@ -245,8 +264,7 @@ export function applyLines(appid, locale = "uk", b = {}) {
 export function listProblems(appid, locale = "uk", o = {}) {
   const p = open(appid, locale);
   if (!p) return null;
-  const q = store.getQa(appid, locale);
-  const r = checkProject(p.view.files, { lang: locale, policy: p.policy, glossary: p.glossary, ignore: q.ignore, ruHints: p.ruHints });
+  const r = checkProject(p.view.files, { lang: locale, policy: p.policy, glossary: p.glossary, ignore: p.ignore, ruHints: p.ruHints });
   const at = new Map();
   for (const f of p.view.files) for (const e of f.entries) at.set(f.file + SEP + e.key, { file: f.file, e });
   const limit = Math.max(1, Math.min(Number(o.limit) || 50, MAX_LINES));

@@ -1,0 +1,9 @@
+{
+  "id": "game-pathway",
+  "name": "Pathway",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "author": "LocaForge",
+  "description": "A game description without code: Pathway keeps its text in i18n/<language>/*.json. The translation goes in as a language of its own (the game lists it itself), its marks in square brackets are known to the checks, and the Ukrainian letters its bitmap fonts lack are added beside the game's files.",
+  "contributes": { "game": "game.json" }
+}

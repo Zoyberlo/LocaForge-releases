@@ -76,7 +76,7 @@ const norm = (s) => String(s ?? "").trim().replace(/\s+/g, " ").toLowerCase();
  *  current, incoming, mt }. `confirmed` = a Machine line whose text the file keeps but marks as checked (`CHECKED`): it
  *  becomes the translator's — only when the file shows the line's current source (a table without a source column: the
  *  line isn't stale), so a translation checked against an older text isn't taken for checked against the new one. */
-export function previewImport(view, rows, { lang } = {}) {
+export function previewImport(view, rows, { lang, policy } = {}) {
   const lines = new Map(), byKey = new Map(), bySource = new Map();
   for (const f of view.files || []) for (const e of f.entries) {
     const id = `${f.file}\u0000${e.key}`;
@@ -105,7 +105,7 @@ export function previewImport(view, rows, { lang } = {}) {
       // a translation made for another text than the line's now: it comes in, but stale (its snapshot = that text's hash)
       if (r.source != null && norm(r.source) !== norm(e.source)) change.snap = textHash(r.source);
       (current ? out.changed : out.added).push(change);
-      const kinds = checkLine(e.source, incoming, { lang }).filter((i) => SEVERITY[i.kind] === "error").map((i) => i.kind);
+      const kinds = checkLine(e.source, incoming, { lang, policy }).filter((i) => SEVERITY[i.kind] === "error").map((i) => i.kind);
       if (kinds.length) out.broken.push({ id, kinds });
     }
   };

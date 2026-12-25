@@ -192,6 +192,19 @@ test("the IL2CPP source: never Russian, its driver on a hidden object of its own
   assert.ok(!/Interop\.|primary|Scenes\.|GameInput/.test(watch), "the watchdog thread touches no Unity or interop API");
 });
 
+test("a hook BepInEx's library put on a method of the game is taken back; Unity's own function, or no way to tell, is left alone (DEF-277)", () => {
+  const cs = readSrc(LOCALE_IL2CPP_SOURCE);
+  const load = cs.slice(cs.indexOf("public override void Load()"), cs.indexOf("// -- the watchdog"));
+  const at = ["FieldValueHook.Check();", "LocaleData.Read(", "Driver.Start()"].map((s) => load.indexOf(s));
+  assert.ok(at.every((x) => x > -1) && at[0] < at[1], "first of all: also when the plugin then stays off");
+  assert.ok(load.lastIndexOf("FieldValueHook.Check();") > at[2], "again once the driver's own type made the library set its hooks");
+  const hook = cs.slice(cs.indexOf("internal static class FieldValueHook"), cs.indexOf("internal sealed class LocaleData"));
+  assert.match(hook, /if \(Reaches\([^\n]*\) return;[\s\S]*PutBack\(/, "the right function is never touched");
+  assert.match(hook, /return seen\.Contains\(to\) \|\| seen\.Count < MinFunctions \|\| seen\.Count >= MaxFunctions;/, "can't tell = left alone");
+  assert.match(hook, /if \(last >= Start\) return "/, "code that isn't the file's is never written over");
+  assert.ok(!/DllImport|VirtualProtect/.test(cs), "no memory call of its own: BepInEx's MonoMod does it (scanners)");
+});
+
 // ── the Unity Localization adapter (step 2): what the IL2CPP recon set (deferred-work.md → U3 → IL2CPP) ──
 test("the UL adapter: English held before \"uk\" is listed, tables served on the game's own ask, UL's dictionaries never read", () => {
   const cs = readSrc(LOCALE_IL2CPP_SOURCE);

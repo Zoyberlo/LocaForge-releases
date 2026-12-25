@@ -238,7 +238,7 @@ t("Unity 6 staging: the TMP fallback is the system Arial, no font bundle; an old
   const game = tmp("lf-u6-"), stage = tmp("lf-u6s-");
   try {
     put(game, "Game_Data/globalgamemanagers", Buffer.concat([Buffer.alloc(20), Buffer.from("6000.0.23f1\0")]));
-    put(game, "BepInEx/core/BepInEx.dll", "b"); put(game, "BepInEx/plugins/XUnity.AutoTranslator/X.dll", "x");
+    put(game, "BepInEx/core/BepInEx.dll", "b"); put(game, "BepInEx/plugins/XUnity.AutoTranslator/XUnity.AutoTranslator.Plugin.Core.dll", "x");
     const view = path.join(stage, "..", path.basename(stage) + "-view.json");
     fs.writeFileSync(view, JSON.stringify({ source: "en", files: [{ file: "UI", entries: [{ key: "a", source: "Play", target: "Грати" }] }] }));
     const run = () => spawnSync(PY, [path.join(ROOT, "tools", "install_runtime.py"), game, view, "uk", "--no-download", "--stage", stage], { encoding: "utf8" });
@@ -497,6 +497,19 @@ test("a config the installed mod rewrites as the game runs: its original comes b
 // ── DEF-131..135 (inventory 10b): reversibility corners of applyTree / removeRecorded / the Unity install ──
 const stagerOf = (files) => async () => { const s = tmp("lf-st-"); for (const [r, d] of Object.entries(files)) put(s, r, d); return { stage: s, result: { bepinex: true, xuat: true } }; };
 const UNITY_FILES = { "BepInEx/core/c.dll": "c", "BepInEx/plugins/XUnity.AutoTranslator/x.dll": "x", "BepInEx/config/AutoTranslatorConfig.ini": "ours", "BepInEx/Translation/uk/Text/_LocaForge.txt": "a=b" };
+
+test("DEF-278: an install that says XUnity is there while the game has only its empty folder is taken out again and refused", async () => {
+  const game = tmp("lf-game-");
+  try {
+    put(game, "Game.exe", "MZ"); fs.mkdirSync(path.join(game, "BepInEx", "plugins", "XUnity.AutoTranslator", "Translators"), { recursive: true });
+    const before = snapshot(game);
+    const { "BepInEx/plugins/XUnity.AutoTranslator/x.dll": _dll, ...noXunity } = UNITY_FILES;
+    await assert.rejects(installUnityRuntime(game, "-", "uk", { stageRuntime: stagerOf(noXunity) }), /XUnity\.AutoTranslator's files are not in the game/);
+    assert.deepEqual(snapshot(game), before);
+    await installUnityRuntime(game, "-", "uk", { stageRuntime: stagerOf(UNITY_FILES) });
+    assert.ok(fs.existsSync(path.join(game, "BepInEx", "plugins", "XUnity.AutoTranslator", "x.dll")));
+  } finally { fs.rmSync(game, { recursive: true, force: true }); }
+});
 
 test("DEF-131: a read-only game file the install replaces (a player's XUnity config) does not stop it; the removal puts it back read-only", async () => {
   const game = tmp("lf-game-");

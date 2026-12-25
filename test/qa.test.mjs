@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
-import { checkLine, checkProject, fixLine, defaultPolicy, POLICY_UK, KINDS } from "../src/qa/checks.mjs";
+import { checkLine, checkProject, cleanFormMarks, cleanWordMarks, fixLine, defaultPolicy, POLICY_UK, KINDS } from "../src/qa/checks.mjs";
 import { handleRequest } from "../src/server/routes.mjs";
 import * as store from "../src/translate/store.mjs";
 import { ROOT } from "../src/root.mjs";
@@ -25,6 +25,37 @@ test("placeholders and tags: lost or added ones are errors, the order is free", 
   assert.deepEqual(issue("<b>Warning</b>: [E] to use", "Увага: [E] — використати", "tags").missing, ["<b>", "</b>"]);
   assert.deepEqual(kinds("{count, plural, one {# item} other {# items}}", "{count, plural, one {# предмет} other {# предметів}}"), [], "ICU branches are text");
   assert.deepEqual(kinds("[Press E]", "[Натисни E]"), [], "bracket text with Cyrillic is text, not a tag");
+});
+
+test("a mark that stands for a word (policy.wordMarks) may be written as the word; everything else about marks stays", () => {
+  const o = { lang: "uk", policy: { ...POLICY_UK, wordMarks: ["{Rep_"] } };
+  const s = "{Rep_PartnerName_IOF}: Ask {Rep_PartnerName_ASN}, {HeroName}!";
+  assert.deepEqual(kinds(s, "{Rep_PartnerName_IOF}: Спитай Асуну, {HeroName}!", o), []);
+  assert.deepEqual(kinds(s, "{Rep_PartnerName_IOF}: Спитай Асуну, {HeroName}!"), ["placeholders"], "no such setting: an error, as before");
+  assert.deepEqual(issue(s, "Спитай Асуну!", "placeholders", o).missing, ["{HeroName}"], "another placeholder is still lost");
+  assert.deepEqual(issue("Ask her!", "Спитай {Rep_PartnerName_ASN}!", "placeholders", o).extra, ["{Rep_PartnerName_ASN}"], "one the source lacks is still added");
+  assert.deepEqual(checkLine("{Rep_ItemName_1}", "", { ...o, blank: true }).map((i) => i.kind), ["placeholders"], "a blank line wrote no word instead");
+  assert.deepEqual(cleanWordMarks(["{Rep_", "{Rep_", "{", "{}", "Rep_", "<b", 5, null, "{a b"]), ["{Rep_"]);
+  assert.deepEqual(cleanWordMarks("{Rep_"), []);
+});
+
+test("an argument the game gives every text (policy.formMarks) may be added, with its forms only", () => {
+  const o = { lang: "uk", policy: { ...POLICY_UK, wordMarks: ["{Rep_"], formMarks: ["{Gender}"] } };
+  assert.deepEqual(kinds("You came back!", "Ти {Gender}|gender(повернувся,повернулася)!", o), []);
+  assert.deepEqual(kinds("You came back!", "Ти {Gender}|gender(повернувся,повернулася)!"), ["placeholders"], "no such setting: an error, as before");
+  assert.deepEqual(issue("You came back!", "Ти {Gender} повернувся!", "placeholders", o).extra, ["{Gender}"], "alone it would print its value");
+  assert.deepEqual(kinds("You saw {0}, {HeroName}.", "Ти {Gender}|gender(бачив,бачила) {0}, {HeroName}, {Gender}|gender(сам,сама).", o), []);
+  assert.deepEqual(issue("You came back!", "Ти {Gender}|gender({0} був,була)!", "placeholders", o).extra, ["{0}"], "another mark inside a form is still added");
+  assert.deepEqual(cleanFormMarks(["{Gender}", "{Gender}", "{Rep_", "Gender", "{a b}", 1]), ["{Gender}"]);
+});
+
+test("a word in square brackets is text where the game's policy says so (policy.bracketText, DEF-270); real tags stay", () => {
+  const o = { lang: "uk", policy: { ...POLICY_UK, bracketText: true } };
+  assert.deepEqual(kinds("Find it. [Explorer]", "Знайди. [Дослідник]", o), []);
+  assert.deepEqual(issue("Find it. [Explorer]", "Знайди. [Дослідник]", "tags").missing, ["[Explorer]"], "no such setting: an error, as before");
+  assert.deepEqual(issue("[b]Go[/b] [color=red]now[/color] [Guard]", "Іди зараз [Вартовий]", "tags", o).missing, ["[/b]", "[color=red]", "[/color]"], "only a bare word is text");
+  assert.deepEqual(checkLine("[Explorer]", "", { ...o, blank: true }).map((i) => i.kind), ["tags"], "never left blank unseen");
+  assert.deepEqual(kinds("Go. [Guard]", "<b>Іди</b>. [Вартовий]", o), ["tags"], "an added tag is still an error");
 });
 
 test("Until Then's story markup: pauses, typing marks, commands and the brackets of erased text are tags", () => {
@@ -332,6 +363,23 @@ test("routes: the policy (defaults, only known choices), dismissing an issue in 
   r = (await post("/api/qa", { appid: APPID, locale: "uk", dismiss: { file: "UI", key: "a", kind: "placeholders", on: false } })).body;
   assert.deepEqual(r.ignore, {});
   assert.equal((await post("/api/qa", { locale: "uk" })).status, 400);
+});
+
+test("/api/qa keeps the word marks: set, kept when a policy comes without them, taken off with an empty list", async () => {
+  const server = http.createServer((req, res) => handleRequest(req, res, { version: "t", onBeat() {}, onQuit() {} }));
+  const port = await listenLoopback(server);
+  const post = async (policy) => (await (await fetch(`http://127.0.0.1:${port}/api/qa`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ appid: APPID, locale: "uk", policy }) })).json()).policy;
+  try {
+    assert.deepEqual((await post({ wordMarks: ["{Rep_", "x"] })).wordMarks, ["{Rep_"]);
+    const p = await post({ dash: "–" });
+    assert.deepEqual([p.dash, p.wordMarks], ["–", ["{Rep_"]]);
+    assert.deepEqual((await post({ formMarks: ["{Gender}", "{x"] })).formMarks, ["{Gender}"]);
+    assert.deepEqual((await post({})).wordMarks, ["{Rep_"]);
+    assert.equal((await post({ bracketText: "yes" })).bracketText, undefined, "only true turns it on");
+    assert.equal((await post({ bracketText: true })).bracketText, true);
+    assert.equal((await post({ dash: "—" })).bracketText, true);
+    assert.deepEqual(await post({ wordMarks: [], formMarks: [], bracketText: false }), POLICY_UK);
+  } finally { server.close(); server.closeAllConnections?.(); store.setQa(APPID, "uk", {}); }
 });
 
 test("the check settings go into the project's copies", () => {

@@ -4,10 +4,28 @@
 // \t, \r, Yarn's \[ \] — two characters in the game's text). They are swapped for numbered marks before an engine sees a line and put back after. The patterns are
 // the checks' own (../qa/checks.mjs), so what the checks call a tag is what a translation keeps. Why: in the beta run
 // Google turned [icon] into [значок], <shout> into <крик> and %d into %д — 19 broken lines in four games.
-import { PLACEHOLDER, TAG } from "../qa/checks.mjs";
+import { PLACEHOLDER, TAG, gameTags } from "../qa/checks.mjs";
 
 const ESCAPE = /\\[ntr]/;
 export const MARKUP = new RegExp(`${PLACEHOLDER.source}|${TAG.source}|${ESCAPE.source}`, "g");
+const withOwn = new WeakMap();
+/** The same for a game with marks of its own (`policy.markup` — ../qa/checks.mjs `gameTags`); MARKUP without them. */
+export function markupRe(markup) {
+  const g = gameTags(markup);
+  if (!g) return MARKUP;
+  if (!withOwn.has(g)) withOwn.set(g, new RegExp(`${g.any.source}|${ESCAPE.source}`, "g"));
+  return withOwn.get(g);
+}
+
+/** Texts for a translation engine with the game's OWN marks as `{g0}`, `{g1}`… — a placeholder every engine's mask (and a
+ *  model's instructions) keeps, so no engine has to know the game → { texts, back(translations) → with the marks again }. */
+export function guardMarks(texts, markup) {
+  const g = gameTags(markup);
+  if (!g) return { texts, back: (out) => out };
+  const kept = texts.map(() => []);
+  const hidden = texts.map((t, i) => String(t ?? "").replace(g.own, (m) => `{g${kept[i].push(m) - 1}}`));
+  return { texts: hidden, back: (out) => (out || []).map((t, i) => (typeof t === "string" ? t.replace(/\{\s*g\s*(\d+)\s*\}/gi, (m, n) => kept[i]?.[n] ?? m) : t)) };
+}
 
 /** `text` with numbered marks in place of its markup → { text, marks: [the markup, in order] }. `mark(i)` writes one
  *  ({0} by default; DeepL gets XML tags). */
@@ -42,18 +60,18 @@ const WHOLE_PH = new RegExp(`^(?:${PLACEHOLDER.source})$`);
  *  characters in the text), "tag" = formatting or a command (<b>, </>, [panel=4]). */
 export const markKind = (m) => (/^\\[ntr[\]]$/.test(m) ? "esc" : WHOLE_PH.test(m) ? "ph" : "tag");
 
-/** The marks in `text` → [{ s, e, m, mk }] (offsets, the mark, its kind), in order. */
-export function markupSpans(text) {
+/** The marks in `text` → [{ s, e, m, mk }] (offsets, the mark, its kind), in order. `markup` = the game's own patterns. */
+export function markupSpans(text, markup) {
   const s = String(text ?? ""), out = [];
-  for (const x of s.matchAll(MARKUP)) if (x[0]) out.push({ s: x.index, e: x.index + x[0].length, m: x[0], mk: markKind(x[0]) });
+  for (const x of s.matchAll(markupRe(markup))) if (x[0]) out.push({ s: x.index, e: x.index + x[0].length, m: x[0], mk: markKind(x[0]) });
   return out;
 }
 
 /** `text` cut at its marks → [{ t, mk? }] (`mk` on a mark). */
-export function markupParts(text) {
+export function markupParts(text, markup) {
   const s = String(text ?? ""), parts = [];
   let at = 0;
-  for (const x of markupSpans(s)) {
+  for (const x of markupSpans(s, markup)) {
     if (x.s > at) parts.push({ t: s.slice(at, x.s) });
     parts.push({ t: x.m, mk: x.mk });
     at = x.e;
@@ -64,9 +82,9 @@ export function markupParts(text) {
 
 /** The source's marks, each once and in order, with how many times the source has it (`n`) and the translation (`have`)
  *  → [{ m, mk, n, have }]. `have < n` = missing (a paired tag like Moonlighter's [d]…[d] counts twice). */
-export function marksTally(source, target) {
+export function marksTally(source, target, markup) {
   const count = (spans) => spans.reduce((c, x) => c.set(x.m, (c.get(x.m) || 0) + 1), new Map());
-  const src = markupSpans(source), inSrc = count(src), inTgt = count(markupSpans(target));
+  const src = markupSpans(source, markup), inSrc = count(src), inTgt = count(markupSpans(target, markup));
   const seen = new Set(), out = [];
   for (const x of src) if (!seen.has(x.m)) { seen.add(x.m); out.push({ m: x.m, mk: x.mk, n: inSrc.get(x.m), have: inTgt.get(x.m) || 0 }); }
   return out;

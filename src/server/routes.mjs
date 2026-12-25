@@ -47,7 +47,9 @@ import { changeLook, lookDefault, overrideFor, shrinkScale, LOOK_LIMITS } from "
 import { LOCALE_SYSTEMS } from "../install/locale.mjs";
 import { installDumper } from "./dumper.mjs";
 import { dictFor, dictInfo, dictFile, downloadDict } from "../spell/dicts.mjs";
-import { checkProject, defaultPolicy, POLICY_CHOICES, KINDS } from "../qa/checks.mjs";
+import { guardMarks } from "../translate/mask.mjs";
+import { checkProject, cleanFormMarks, cleanWordMarks, defaultPolicy, policyFor, POLICY_CHOICES, KINDS } from "../qa/checks.mjs";
+import { isKeyName, keepKeyNames } from "../qa/keynames.mjs";
 import { hintOpts, HINTS_FILE } from "../qa/hintdata.mjs";
 import { FORMATS, formatOf } from "../exchange/formats.mjs";
 import { exportRows, previewImport, importOverlay } from "../exchange/rows.mjs";
@@ -173,8 +175,9 @@ onJobEnd((key, job) => {
   } else if (kind === "install" && meta && !r.error && r.ok !== false) {
     logEvent(appid, { k: "install", locale: meta.locale, ...(meta.slot && meta.slot !== meta.locale ? { slot: meta.slot } : {}),
       ...(meta.pseudo ? { pseudo: true } : {}), ...(meta.separateLocale ? { separateLocale: true } : {}), ...(Number.isFinite(r.count) ? { lines: r.count } : {}) });
-  } else if (kind === "package" && r.zip) {
-    logEvent(appid, { k: "package", locale: r.locale || "uk", ...(r.version ? { version: r.version } : {}), lines: r.count, file: path.basename(r.zip) });
+  } else if (kind === "package" && (r.zip || r.lbkZip)) {   // an LBK-only variant has no installer zip
+    logEvent(appid, { k: "package", locale: r.locale || "uk", ...(r.version ? { version: r.version } : {}), lines: r.count, file: path.basename(r.zip || r.lbkZip),
+      ...(r.variants?.length > 1 ? { variants: r.variants.filter((v) => !v.error).length } : {}) });
   }
 });
 // One install job per game (`install:<appid>` — the translation, the pseudo-translation, runtime capture). A second
@@ -1117,7 +1120,7 @@ export async function handleRequest(req, res, ctx) {
       const e = view?.files?.find((x) => x.file === b.file)?.entries.find((x) => x.key === String(b.key));
       if (!e) return sendJson(res, 404, { error: "no such line" });
       if (e.skip) return sendJson(res, 400, { error: "the line is not for translation", code: "skipped" });
-      const glossary = store.getGlossary(b.appid), policy = store.getQa(b.appid, locale).policy || defaultPolicy(locale);
+      const glossary = store.getGlossary(b.appid), policy = policyFor(store.getQa(b.appid, locale), locale);
       const low = String(e.source).toLowerCase(), terms = glossary.filter((t) => t.term && t.translation && low.includes(String(t.term).toLowerCase())).slice(0, 20);
       const ask = isCloudEngine(engine) ? (system, user, schema) => askJson(engine, { system, user, schema }) : ollamaAsk(engine.model);
       const r = await askVariants({ source: e.source, target: e.target || "", from: view.source || "en", to: locale, ctx: contextForModel(e, glossary),
@@ -1373,24 +1376,52 @@ export async function handleRequest(req, res, ctx) {
       if (!store.hasReal(b.appid)) return sendJson(res, 404, { error: "nothing extracted for this game yet" });
       if (!b.outDir || !fs.existsSync(b.outDir)) return sendJson(res, 400, { error: "no folder to save the package into" });
       if (russian(res, b.target, b.slot)) return;
+      // variants (docs/PLAN-PUBLISH-VARIANTS-2026-12.md): `variants` [{name, follow, slot, fonts, separateLocale, archive,
+      // lbk}], else one from the body's own slot / fonts / separateLocale / lbk — the package as before
+      const { variantsFrom, keptVariant, buildVariants } = await import("../package/variants.mjs");
+      const variants = variantsFrom(b);
+      for (const v of variants) if (russian(res, b.target, v.slot)) return;
+      const old = store.getGame(b.appid)?.package || {};
       const form = { version: String(b.version || "1.0").slice(0, 32), authors: String(b.authors || "").slice(0, 200),
-        notes: String(b.notes || "").slice(0, 2000), machine: ["none", "edited", "unedited"].includes(b.machine) ? b.machine : "none", lbk: !!b.lbk,
-        // the separate locale (roadmap U3): our plugin in the package too — the engine part refuses a game that can't have it
-        ...(b.separateLocale ? { separateLocale: true } : {}) };
-      store.setGameMeta(b.appid, { package: form });
-      // `fonts` = the Install tab's chosen game fonts (paths), replaced in the package as in the install (stage C2)
-      const fonts = Array.isArray(b.fonts) ? b.fonts.slice(0, 1000).map(String) : [];
+        notes: String(b.notes || "").slice(0, 2000), machine: ["none", "edited", "unedited"].includes(b.machine) ? b.machine : "none",
+        // the first variant's LBK tick and separate locale stay where an older page / the work page's «Гра» tab read them
+        lbk: variants[0].lbk, ...(variants[0].separateLocale ? { separateLocale: true } : {}) };
+      // a build without `variants` (the CLI, an agent) leaves the window's saved variants as they are
+      store.setGameMeta(b.appid, { package: { ...form, ...(Array.isArray(b.variants) && b.variants.length ? { variants: variants.map(keptVariant) } : old.variants ? { variants: old.variants } : {}),
+        ...(old.built ? { built: old.built } : {}), ...(old.links ? { links: old.links } : {}) } });
       startJob("package:" + b.appid, async (onP) => {
-        const { buildPackage } = await import("../package/build.mjs");
-        const { manifest: _m, ...r } = await buildPackage({ ...form, appid: b.appid, name: store.getGame(b.appid)?.name || b.name,
-          analysis: b.analysis, target: b.target || "uk", slot: b.slot, outDir: b.outDir, fonts }, onP);
-        logLine(`package: ${r.zip} (${r.files} files, ${r.count} lines)${r.lbkZip ? " + LBK" : ""}`);
+        const r = await buildVariants({ version: form.version, authors: form.authors, notes: form.notes, machine: form.machine,
+          appid: b.appid, name: store.getGame(b.appid)?.name || b.name, analysis: b.analysis, target: b.target || "uk", outDir: b.outDir }, variants, onP);
+        for (const v of r.variants) logLine(v.error ? `package ${v.name}: ${v.error}` : `package: ${v.zip || v.lbkZip} (${v.files} files, ${v.count} lines)${v.zip && v.lbkZip ? " + LBK" : ""}`);
         return { ...r, version: form.version, locale: b.target || "uk" };   // the history's package event reads them
       });
       return sendJson(res, 200, { packaging: true });
     }
     if (url.pathname === "/api/package-progress") {
       return sendJson(res, 200, jobStatus("package:" + url.searchParams.get("appid")));
+    }
+    // the publishing tabs (LBK, Steam guide): what LBK's form asks for and the guide's text, from the project and the
+    // last build (game.json `package.built`, with a freshness check) — src/package/variants.mjs, guide.mjs
+    if (req.method === "GET" && url.pathname === "/api/package-publish") {
+      const appid = url.searchParams.get("appid"), target = url.searchParams.get("target") || "uk";
+      if (!appid || !store.getGame(appid)) return sendJson(res, 404, { error: "no such game" });
+      const { publishInfo } = await import("../package/variants.mjs"), { steamGuide } = await import("../package/guide.mjs");
+      const info = publishInfo(appid, target);
+      return sendJson(res, 200, { ...info, guide: steamGuide({ name: store.getGame(appid).name || appid, info }) });
+    }
+    // the guide's download links, one per variant (variant name → an http(s) URL; "" clears it)
+    if (req.method === "POST" && url.pathname === "/api/package-links") {
+      const b = await readBody(req), g = store.getGame(b.appid);
+      if (!g) return sendJson(res, 404, { error: "no such game" });
+      const links = { ...(g.package?.links || {}) };
+      for (const [k, v] of Object.entries(b.links || {}).slice(0, 20)) {
+        const u = String(v || "").trim().slice(0, 500);
+        if (!u) delete links[String(k).slice(0, 60)];
+        else if (/^https?:\/\/[^\s[\]]+$/i.test(u)) links[String(k).slice(0, 60)] = u;
+        else return sendJson(res, 400, { error: "a link must be an http(s) address", code: "bad-link" });
+      }
+      store.setGameMeta(b.appid, { package: { ...(g.package || {}), links } });
+      return sendJson(res, 200, { links });
     }
     // ---- the game's fonts (stage C2): which can show Ukrainian — the engine's installer scans (a job), the result is
     // cached in projects/<appid>/fonts.json; install / package then replace the fonts the user chose (`fonts: [paths]`) ----
@@ -1412,6 +1443,18 @@ export async function handleRequest(req, res, ctx) {
       res.writeHead(200, { "Content-Type": "font/ttf", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
       return void fs.createReadStream(f).pipe(res);
     }
+    // a text drawn in a game's bitmap font (src/fonts/bmfont.mjs), with the letters LocaForge adds tinted — the Fonts view's
+    // picture: a page can't load such a font as it loads a .ttf
+    if (req.method === "GET" && url.pathname === "/api/fonts/bitmap") {
+      const appid = url.searchParams.get("appid"), row = (getInstaller(url.searchParams.get("engine"))?.cachedFonts?.({ appid })?.rows || []).find((r) => r.bitmap && r.path === url.searchParams.get("path"));
+      const { fontFile } = await import("../fonts/game.mjs"), fnt = row && fontFile(appid, row.id), pic = row && fontFile(appid, row.pic);
+      if (!fnt || !pic) return sendJson(res, 404, { error: "no such font" });
+      const { parseFnt, drawText } = await import("../fonts/bmfont.mjs"), { readPng, writePng } = await import("../fonts/png.mjs");
+      const scale = Math.min(6, Math.max(1, Number.parseInt(url.searchParams.get("scale"), 10) || 1));
+      const png = writePng(drawText(parseFnt(fs.readFileSync(fnt, "utf8")), readPng(fs.readFileSync(pic)), url.searchParams.get("text") || "", { scale, max: Math.round(860 / scale), mark: new Set(row.added || []) }));
+      res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      return void res.end(png);
+    }
     // which characters of the translation each scanned font lacks (src/fonts/game.mjs fontLetters) — the Fonts tab, `locaforge fonts`
     if (req.method === "GET" && url.pathname === "/api/fonts/letters") {
       const appid = url.searchParams.get("appid"), locale = url.searchParams.get("locale") || "uk";
@@ -1423,7 +1466,36 @@ export async function handleRequest(req, res, ctx) {
       const view = asked != null ? null : store.buildView(appid, locale);
       const texts = asked != null ? [asked.slice(0, 4000)] : view ? view.files.flatMap((f) => f.entries.map((e) => e.target)).filter(Boolean) : [];
       const { fontLetters } = await import("../fonts/game.mjs");
-      return sendJson(res, 200, { scanned: true, replace: scan.replace !== false, defaults: scan.defaults || [], ...fontLetters(appid, scan.rows, texts) });
+      const { ownFonts, ownFontFile } = await import("../fonts/own.mjs");
+      const own = ownFonts(appid), mine = own.length ? fontLetters(appid, own.map((f) => ({ ...f, verdict: "own" })), texts, (r) => ownFontFile(appid, r.id)).fonts : [];
+      return sendJson(res, 200, { scanned: true, replace: scan.replace !== false, defaults: scan.defaults || [], ...fontLetters(appid, scan.rows, texts),
+        ...(scan.inline?.length ? { inline: fontLetters(appid, scan.inline, texts).fonts } : {}), ...(mine.length ? { own: mine } : {}) });
+    }
+    // the person's own font files in the place of the game's (src/fonts/own.mjs): GET = the list; POST { path, name, data
+    // (base64) } puts one in, { path, remove: true } takes it off. The next install / package carries them
+    if (url.pathname === "/api/fonts/own") {
+      const own = await import("../fonts/own.mjs");
+      if (req.method === "GET") return sendJson(res, 200, { fonts: own.ownFonts(url.searchParams.get("appid")) });
+      const b = await readBody(req, 64 * 1024 * 1024), inst = getInstaller(b.engine);
+      if (!b.appid || !store.getGame(b.appid)) return sendJson(res, 400, { error: "no such project", code: "no-project" });
+      if (b.remove === true) return sendJson(res, 200, { removed: own.removeOwnFont(b.appid, b.path), fonts: own.ownFonts(b.appid) });
+      if (!inst?.ownFonts) return sendJson(res, 400, { error: "this game's fonts are not replaced by LocaForge", code: "not-supported" });
+      const rows = inst.cachedFonts?.({ appid: b.appid })?.rows || [];
+      if (!rows.length) return sendJson(res, 400, { error: "the game's fonts were not read yet", code: "not-scanned" });
+      const row = rows.find((r) => r.path.toLowerCase() === String(b.path || "").toLowerCase());
+      if (!row) return sendJson(res, 400, { error: `not a font of this game: ${b.path}`, code: "no-such-font" });
+      try {
+        const font = own.setOwnFont(b.appid, row.path, b.name, Buffer.from(String(b.data || ""), "base64"));
+        logLine(`own font: ${font.name} for ${row.path} (${b.appid})`);
+        return sendJson(res, 200, { font, fonts: own.ownFonts(b.appid) });
+      } catch (e) { return sendJson(res, 400, { error: e.message, code: e.code || "failed" }); }
+    }
+    if (req.method === "GET" && url.pathname === "/api/fonts/own-file") {   // an own font for the preview
+      const { ownFontFile } = await import("../fonts/own.mjs");
+      const f = ownFontFile(url.searchParams.get("appid"), url.searchParams.get("id"));
+      if (!f) return sendJson(res, 404, { error: "no such font" });
+      res.writeHead(200, { "Content-Type": "font/ttf", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      return void fs.createReadStream(f).pipe(res);
     }
     if (url.pathname === "/api/fonts") {
       const inst = getInstaller(url.searchParams.get("engine"));
@@ -1711,6 +1783,7 @@ export async function handleRequest(req, res, ctx) {
       const q = req.method === "POST" ? await readBody(req) : Object.fromEntries(url.searchParams);
       const text = String(q.text || "");
       if (russian(res, q.from, q.to)) return;
+      if (isKeyName(text)) return sendJson(res, 200, { text });       // Shift, Space… stay as the game writes them
       const from = q.from || "en";
       const to = q.to || "uk";
       const model = q.model || null;
@@ -1720,7 +1793,8 @@ export async function handleRequest(req, res, ctx) {
       const context = q.context && typeof q.context === "object" ? contextForModel(q.context, appid ? store.getGlossary(appid) : []) : null;
       try {
         const p = getProvider(name) || getProvider("google");
-        let out = await p.translate(text, from, to, { model, glossary, context });
+        const guard = guardMarks([text], appid ? store.getGame(appid)?.markup : null);     // the game's own marks (a description's)
+        let [out] = guard.back([await p.translate(guard.texts[0], from, to, { model, glossary, context })]);
         // Hybrid: Google words it, the local model fixes gender agreement on the glossaried character lines.
         if (p.name === "google" && glossary?.length && model) out = await genderFix(text, out, glossary, to, model);
         return sendJson(res, 200, { text: out });
@@ -1732,16 +1806,17 @@ export async function handleRequest(req, res, ctx) {
       if (russian(res, b.from, b.to)) return;
       const from = b.from || "en", to = b.to || "uk";
       const glossary = b.useGlossary && b.appid ? store.getGlossary(b.appid) : null;
+      const guard = guardMarks(b.texts || [], b.appid ? store.getGame(b.appid)?.markup : null);
       try {
         const p = getProvider(name) || getProvider("google");
         // contexts[i] = the line's context from the game for LLM providers (contextForModel)
         const names = Array.isArray(b.contexts) && b.appid ? store.getGlossary(b.appid) : [];
         const contexts = Array.isArray(b.contexts) ? b.contexts.map((c) => contextForModel(c, names)) : null;
-        let translations = await p.translateMany(b.texts || [], from, to, { model: b.model, glossary, contexts });
+        let translations = guard.back(await p.translateMany(guard.texts, from, to, { model: b.model, glossary, contexts }));
         // Hybrid gender post-fix over the Google path (see /api/translate).
         if (p.name === "google" && glossary?.length && b.model) translations = await genderFixMany(b.texts || [], translations, glossary, to, b.model);
-        return sendJson(res, 200, { translations });
-      } catch (e) { return sendJson(res, 502, { error: e.message, ...(Array.isArray(e.partial) ? { translations: e.partial } : {}) }); }   // what came before the refusal
+        return sendJson(res, 200, { translations: keepKeyNames(b.texts || [], translations) });
+      } catch (e) { return sendJson(res, 502, { error: e.message, ...(Array.isArray(e.partial) ? { translations: keepKeyNames(b.texts || [], guard.back(e.partial)) } : {}) }); }   // what came before the refusal
     }
     // ---- cloud translation engines with the user's own key (roadmap B8: Gemini, DeepL, Claude, GPT). A key is checked
     // against its service before it is stored (a free request: the models list / this month's use), and never sent
@@ -1871,6 +1946,11 @@ export async function handleRequest(req, res, ctx) {
         if (b.policy && typeof b.policy === "object") {
           const p = { ...defaultPolicy(locale) };
           for (const [k, choices] of Object.entries(POLICY_CHOICES)) if (choices.includes(b.policy[k])) p[k] = b.policy[k];
+          const marks = cleanWordMarks(b.policy.wordMarks ?? q.policy?.wordMarks);   // not sent = kept (a window from before them)
+          if (marks.length) p.wordMarks = marks;
+          const forms = cleanFormMarks(b.policy.formMarks ?? q.policy?.formMarks);
+          if (forms.length) p.formMarks = forms;
+          if ((b.policy.bracketText ?? q.policy?.bracketText) === true) p.bracketText = true;
           q.policy = p;
         }
         const d = b.dismiss;                          // { file, key, kind, on? } — on: false takes it back
@@ -1881,14 +1961,14 @@ export async function handleRequest(req, res, ctx) {
         }
         store.setQa(b.appid, locale, q);
       }
-      return sendJson(res, 200, { policy: q.policy || defaultPolicy(locale), ignore: q.ignore, choices: POLICY_CHOICES, hints: q.hints, ru });
+      return sendJson(res, 200, { policy: policyFor(q, locale), ignore: q.ignore, choices: POLICY_CHOICES, hints: q.hints, ru });
     }
     if (url.pathname === "/api/qa/summary") {        // before an install / a player package: what the rules find
       const appid = url.searchParams.get("appid"), locale = url.searchParams.get("locale") || "uk";
       const view = appid ? store.buildView(appid, locale) : null;
       if (!view?.files) return sendJson(res, 200, { errorLines: 0, warnLines: 0, counts: {}, examples: [] });
       const q = store.getQa(appid, locale);
-      const r = checkProject(view.files, { lang: locale, policy: q.policy || defaultPolicy(locale), glossary: store.getGlossary(appid), ignore: q.ignore,
+      const r = checkProject(view.files, { lang: locale, policy: policyFor(q, locale), glossary: store.getGlossary(appid), ignore: q.ignore,
         ruHints: hintOpts(locale, { hints: false }, store.getRuList(locale)) });   // the person's list counts, the hints never
       const examples = [];
       for (const [id, found] of r.issues) {
@@ -1905,7 +1985,7 @@ export async function handleRequest(req, res, ctx) {
       const view = b.appid ? store.buildView(b.appid, locale) : null;
       if (!fmt || !view?.files) return sendJson(res, 400, { error: "appid with an extracted text and a format (csv, xlsx, xliff, po) required" });
       const q = store.getQa(b.appid, locale);
-      const { issues } = checkProject(view.files, { lang: locale, policy: q.policy || defaultPolicy(locale), glossary: store.getGlossary(b.appid), ignore: q.ignore,
+      const { issues } = checkProject(view.files, { lang: locale, policy: policyFor(q, locale), glossary: store.getGlossary(b.appid), ignore: q.ignore,
         ruHints: hintOpts(locale, { hints: false }, store.getRuList(locale)) });
       const rows = exportRows(view, { ids: Array.isArray(b.ids) ? b.ids : null, issues, labels: b.labels });
       const name = store.getGame(b.appid)?.name || String(b.appid);
@@ -1925,7 +2005,7 @@ export async function handleRequest(req, res, ctx) {
       const buf = Buffer.from(b.data, "base64"), format = formatOf(b.name, buf);
       let rows;
       try { rows = FORMATS[format].read(buf, { locale }); } catch (e) { return sendJson(res, 400, { error: e.message, format }); }
-      const p = previewImport(view, rows, { lang: locale });
+      const p = previewImport(view, rows, { lang: locale, policy: policyFor(store.getQa(b.appid, locale), locale) });
       if (url.pathname === "/api/exchange/preview") {
         const cut = (list) => list.slice(0, 2000).map(({ id, group, key, source, current, incoming }) => ({ id, group, key, source, current, incoming }));
         return sendJson(res, 200, { format, rows: p.rows, added: p.added.length, changed: cut(p.changed), changedCount: p.changed.length,

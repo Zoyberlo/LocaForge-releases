@@ -21,7 +21,20 @@ $PyVer   = "3.12.8"
 $repo = Split-Path -Parent $PSScriptRoot
 $out  = Join-Path $repo "dist\LocaForge"
 Write-Host "Building portable dist -> $out" -ForegroundColor Cyan
-if (Test-Path $out) { Remove-Item $out -Recurse -Force }
+# One build at a time (DEF-273): a second one emptied the folder under the first, which went on to zip a package with no
+# interface. The lock is Windows' own, so a build that is closed or crashes leaves nothing behind.
+$lock = New-Object System.Threading.Mutex($false, "Local\LocaForge-build")
+try { $mine = $lock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $mine = $true }
+if (-not $mine) { Write-Host "Another LocaForge build is still running (its window is open). Wait for it, or close it, then start again. Nothing was changed." -ForegroundColor Red; exit 1 }
+# The old folder is renamed first: with a file in it in use the rename fails as a whole, while Remove-Item had deleted
+# half of the folder before it met that file.
+if (Test-Path $out) {
+  $old = "$out.old"
+  if (Test-Path $old) { Remove-Item $old -Recurse -Force }
+  try { Rename-Item $out $old }
+  catch { Write-Host "dist\LocaForge is in use: close the LocaForge started from it (or the folder's window), then start again. Nothing was changed.`n  $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
+  Remove-Item $old -Recurse -Force
+}
 New-Item -ItemType Directory -Force $out | Out-Null
 
 function Download($url, $dest) {
@@ -306,6 +319,9 @@ if ($built) { $noticeArgs += @("--crate", $tauriCrate, "--cargo", $cargo) }   # 
 if ($LASTEXITCODE -ne 0) { throw "THIRD-PARTY-NOTICES.txt could not be written" }
 
 # ── 7) Zip the portable folder ────────────────────────────────────────────────
+foreach ($need in @("serve.mjs", "src\index.mjs", "configs", "skill", "tools", "gui\dist\index.html")) {
+  if (-not (Test-Path (Join-Path $out $need))) { throw "the package is incomplete: $need is missing. The old zip is kept." }
+}
 if (-not $NoZip) {
   $zip = Join-Path $repo "dist\LocaForge-portable.zip"
   if (Test-Path $zip) { Remove-Item $zip -Force }

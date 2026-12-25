@@ -6,7 +6,7 @@
 import { get } from "svelte/store";
 import { t, langName } from "./i18n.js";
 import { getJson, postJson } from "./api.js";
-import { runInstall, runUninstall, changedText, fetchGodotSlots } from "./gameActions.js";
+import { runInstall, runUninstall, changedText, fetchGodotSlots, isNewLanguage } from "./gameActions.js";
 import { removalMessage } from "./removal.js";
 import { begin, finished, forGame, shown } from "./gamejobs.js";
 import { toast, notifyError, confirmDialog } from "./notify.js";
@@ -25,8 +25,9 @@ export const slWhy = (reason) => tr(`gp.sep.no.${reason}`);
 export const sepError = (msg) => { const m = /^separate-locale: ([a-z0-9-]+)$/.exec(String(msg || "")); return m ? tr("gp.sep.refused", { why: slWhy(m[1]) }) : msg; };
 /** An install / removal refused because another install of the game still runs (409 `install-running`). */
 export const instError = (e) => (e?.code === "install-running" ? tr("gp.inst.running") : sepError(e?.message));
-/** An install JOB's failure: the game holding the files it writes (`in-use`, DEF-176), else the reason. */
-export const jobFail = (s) => (s?.code === "in-use" ? tr("ed.installInUse") : sepError(s?.error));
+/** An install JOB's failure: the game holding the files it writes (`in-use`, DEF-176), its own files of the language we
+ *  would add (`has-language`), its bitmap fonts that couldn't be read (`fonts-failed`), else the reason. */
+export const jobFail = (s) => (s?.code === "in-use" ? tr("ed.installInUse") : s?.code === "has-language" ? tr("gp.inst.hasLanguage") : s?.code === "fonts-failed" ? tr("gp.inst.fontsFailed", { error: s.error }) : /^own-font-(lost|gone)$/.test(s?.code || "") ? tr(`gp.inst.${s.code}`) : sepError(s?.error));
 // A Unity game that ships its own MonoMod (Haste): what the install did with Doorstop's DLL search path override
 // (tools/install_runtime.py → the record's `meta.doorstop`, `/api/install-status` `info.doorstop`; DEF-12). "written" =
 // ours points BepInEx at its own libraries first; "game-has" = the BepInEx already in the game does that itself;
@@ -75,12 +76,12 @@ export async function keptChoices({ appid, analysis: a, prog, installInfo, forPa
     // a guess: the first slot the tab would offer. Godot's install record keeps no slot, so an install made before the
     // choices were kept (2026-12-12) may sit in another one — `slotGuessed` lets the one-click reinstall ask instead
     if (kind === "godot") { const s = await fetchGodotSlots(a.godot).catch(() => []); slot = s[0] || ""; slotGuessed = s.length > 1; }
-    else if (kind === "described") { slot = a.described?.slots?.[0] || ""; slotGuessed = (a.described?.slots?.length || 0) > 1; }
+    else if (kind === "described") { slot = a.described?.slots?.[0] || ""; slotGuessed = (a.described?.slots?.length || 0) > 1 && !isNewLanguage(a.described, slot); }   // a new language takes no one's place: no guess
     else slot = "uk";
   }
   let fonts = kept.fonts;
   if (!Array.isArray(fonts)) {
-    fonts = [];
+    fonts = kind === "described" ? null : [];              // null = the installer's own choice: every bitmap font it can complete
     if (kind !== "described") {
       try { fonts = (await getJson(`/api/fonts?appid=${encodeURIComponent(appid)}&engine=${encodeURIComponent(a?.engine?.name || "")}`)).fonts?.defaults || []; }
       catch { /* no scan */ }
@@ -95,17 +96,30 @@ export async function keptChoices({ appid, analysis: a, prog, installInfo, forPa
     separateLocale = !!ans?.eligible && (tick || !!(r?.required || p?.required));
     il2cpp = !!ans?.il2cpp;                               // the separate locale's plugin is the prebuilt BepInEx 6 one
   }
-  return { slot, slotGuessed, fonts, separateLocale, il2cpp };
+  return { slot, slotGuessed, fonts, ownFonts: kind === "unreal" ? await fetchOwnFonts(appid) : [], separateLocale, il2cpp };
+}
+/** The person's own font files standing for the game's (src/fonts/own.mjs): the server puts them into every install and
+ *  package by itself; the pages only show them. */
+export async function fetchOwnFonts(appid) {
+  try { return (await getJson(`/api/fonts/own?appid=${encodeURIComponent(appid)}`)).fonts || []; } catch { return []; }
+}
+/** Before a package: the own fonts go to other players — may they? (the author's call, 2026-12-23: remind, don't block) */
+export async function ownFontsOk(appid) {
+  const fonts = await fetchOwnFonts(appid);
+  if (!fonts.length) return true;
+  return confirmDialog(tr("gp.pkg.ownFonts", { names: [...new Set(fonts.map((f) => f.name))].join(", ") }));
 }
 
 // ── install / remove ──
+/** What the busy line says while a translation goes in, by the game's kind: BepInEx is Unity's only (DEF-283). */
+export const installingKey = (a) => ({ unreal: "ed.installingUE", godot: "ed.installingGodot", described: "ed.installingSlot" })[kindOf(a)] || "ed.installing";
 /** Install the translation (or `pseudo`, the pseudo-translation — roadmap B7). The caller asked its confirms already.
  *  Python on the way → asked, then the same install again. → true when the job ended well. */
 export async function installGame({ appid, name, analysis: a, slot, fonts = [], separateLocale = false, pseudo = false }) {
   const kind = kindOf(a), unreal = kind === "unreal", godot = kind === "godot", described = kind === "described";
   if (godot && !slot) { notifyError(tr("ed.godotNoSlots")); return false; }
   appid = String(appid);
-  const job = begin({ kind: "install", appid, name, key: pseudo ? "gp.pseudo.running" : "ed.installing", label: pseudo ? "gp.job.pseudo" : "gp.job.install" });
+  const job = begin({ kind: "install", appid, name, key: pseudo ? "gp.pseudo.running" : installingKey(a), label: pseudo ? "gp.job.pseudo" : "gp.job.install" });
   let again = false, ok = false;
   try {
     const s = await runInstall(pseudo
@@ -124,7 +138,7 @@ export async function installGame({ appid, name, analysis: a, slot, fonts = [], 
       }
       else if (unreal) say(tr("ed.installedUE", { n: r.count ?? 0, c: r.targetCulture || slot }));
       else if (godot) say(tr("ed.installedGodot", { n: r.count ?? 0, c: `${langName(r.slot || slot)} (${r.slot || slot})` }));
-      else if (described) say(tr("ed.installedSlot", { n: fmt(r.count ?? 0), c: slotNameOf(a.described, r.slot || slot) }), 7000);
+      else if (described) say(tr(isNewLanguage(a.described, r.slot || slot) ? "ed.installedNew" : "ed.installedSlot", { n: fmt(r.count ?? 0), c: slotNameOf(a.described, r.slot || slot) }) + (r.fonts ? ` ${tr("gp.inst.fontsAdded", { n: r.fonts })}` : ""), 7000);
       else if (warns.length) {                                        // installed, with something the user must know
         const head = r.separateLocale ? tr("gp.sep.done", { lines: fmt(r.separateLocale.lines) }) : tr("ed.installed", { n: r.translations ?? 0 });
         notifyError(forGame(appid, name, head + "\n\n⚠ " + warns.join("\n")));

@@ -7,6 +7,7 @@
 import { formIssues, addForms, formsIn } from "./plural.mjs";
 import { russianismsIn, inCase } from "./russianisms.mjs";
 import { hintsIn, suggestionWords } from "./ruhints.mjs";
+import { isKeyName } from "./keynames.mjs";
 
 /** Typography a translation follows; "any" = not checked. Ukrainian defaults (the author's call, 2026-10-08: ’). */
 export const POLICY_UK = { apostrophe: "’", quotes: "«»", dash: "—" };
@@ -35,6 +36,40 @@ export const PLACEHOLDER = /\{[^{}\s]*\}|(?<!\d)%(?:\d+\$)?[-+#0]*\d*(?:\.\d+)?[
 // `[wave size=2 /]`: a name, then space-separated arguments of [\w.+=#%-], then `/]`. Words in brackets without the
 // closing slash stay text ("[Topic about the Vortex]"), as does a slash between words ("[and/or]").
 export const TAG = /<\/?[A-Za-z][^<>]*>|<\/>|\[\/?[A-Za-z_][\w.-]*(?:=[^\]\n]*)?(?: +[A-Za-z_][\w-]*=[^\]\s]*)*\/?\]|\[[A-Za-z_][\w.-]*(?: +[\w.+=#%-]+)+ *\/\]|\[\.+\]|\[\++\]|\[\$ [^\]\n]*\]|\[:(?=[^\]\n]*\])|(?<=\[:[^\n]*)\]|\\[[\]]/g;   // also masked before machine translation (../translate/mask.mjs)
+
+// ── A game's own marks (`policy.markup`, from its description — src/described/, 2026-12-25) ──
+// Pathway writes [0], [!0], [img:codex_bleed]: as TAG reads other games, "[0]" is text. So the game says it, and only its
+// lines are read so. Patterns, not regexes (a description runs nothing): `*` = one or more characters that are neither a
+// space nor a bracket; the rest as written; a mark's two ends are signs, never letters. "[*]" = every bracket is a mark.
+const MARK_PATTERN = /^(?=[^\s\p{L}\p{N}*])\S{2,40}(?<=[^\s\p{L}\p{N}*])$/u;
+/** Is `p` a pattern a description may give? */
+export const isMarkPattern = (p) => typeof p === "string" && MARK_PATTERN.test(p) && !p.includes("**") && p.split("*").length <= 4;
+const gameTagsCache = new Map();
+/** The marks of a game with patterns of its own → { own: its patterns alone, tag: with TAG, any: with PLACEHOLDER too } (global
+ *  regexes, one set per list), or null when it has none. */
+export function gameTags(markup) {
+  const list = Array.isArray(markup) ? markup.filter(isMarkPattern).slice(0, 20) : [];
+  if (!list.length) return null;
+  const key = list.join("\n");
+  if (!gameTagsCache.has(key)) {
+    const own = list.map((p) => p.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^\\s[\\]{}<>]+")).join("|");
+    gameTagsCache.set(key, { own: new RegExp(own, "g"), tag: new RegExp(`${own}|${TAG.source}`, "g"), any: new RegExp(`${own}|${PLACEHOLDER.source}|${TAG.source}`, "g") });
+  }
+  return gameTagsCache.get(key);
+}
+/** The rules a game's lines are checked by: its saved policy, else the language's, with its own marks (`qa` = store.getQa). */
+export const policyFor = (qa, lang) => ({ ...(qa?.policy || defaultPolicy(lang)), ...(qa?.markup?.length ? { markup: qa.markup } : {}) });
+// The marks of the game whose line is being read. Everything here is synchronous, so the checks set them for the length
+// of one call (`reading`) instead of passing them through twenty helpers.
+let tagNow = TAG, anyNow = new RegExp(`${PLACEHOLDER.source}|${TAG.source}`, "g");
+function reading(policy, fn) {
+  const g = gameTags(policy?.markup);
+  if (!g) return fn();
+  const was = [tagNow, anyNow];
+  [tagNow, anyNow] = [g.tag, g.any];
+  try { return fn(); } finally { [tagNow, anyNow] = was; }
+}
+
 const CYR = /\p{Script=Cyrillic}/u;
 const CYRILLIC_TARGETS = /^(uk|ru|be|bg|sr|mk)/;
 // Letters Ukrainian doesn't have — a line sliding into Russian (a machine engine's, a model's, a tired translator's)
@@ -44,7 +79,7 @@ export const isUkrainian = (lang) => /^uk(?![a-z])/i.test(String(lang || ""));  
 
 const list = (s, re) => String(s).match(re) || [];
 /** Items of `a` not matched in `b`, multiplicity included. */
-function minus(a, b) {
+export function minus(a, b) {
   const left = new Map();
   for (const x of b) left.set(x, (left.get(x) || 0) + 1);
   const out = [];
@@ -52,7 +87,7 @@ function minus(a, b) {
   return out;
 }
 // text without markup: a neutral character in its place (not a space — «Привіт{0}!» has no space before "!")
-const unmark = (s) => String(s).replace(PLACEHOLDER, "\u0001").replace(TAG, "\u0001");
+const unmark = (s) => String(s).replace(PLACEHOLDER, "\u0001").replace(tagNow, "\u0001");
 // A list's bullet: a hyphen or dash first on a line (a real line break or a written \n), a space after it — in a text
 // with a list, a line ending in ":" and a bullet on the next. Without one, a line's first "- " is a dialogue's dash
 // ("- Hi!" → «— Привіт!», "- Hi!\n- Hello!" too).
@@ -64,7 +99,6 @@ const hasBullets = (s) => /:[ \t]*(\n|\\n)[ \t]*[-–—][ \t]/.test(String(s ??
 // constructs, text = what lies between the game's markup and any {…} group (a Smart String's cond: / choose: / list:,
 // any depth). `mapText` puts the text pieces through `fn` and the rest through `other`: the fixes keep the rest as it
 // is, `plainText` makes it a neutral character (as `unmark` does).
-const MARKUP_ANY = new RegExp(`${PLACEHOLDER.source}|${TAG.source}`, "g");
 const NEUTRAL = String.fromCharCode(1);
 function mapText(t, fn, other = (m) => m) {
   const all = formsIn(t), top = all.filter((c) => !all.some((o) => o !== c && o.start <= c.start && c.end <= o.end));
@@ -83,7 +117,7 @@ function mapPlain(t, fn, other) {
   for (let i = 0, depth = 0, from = 0; i < t.length; i++) {         // balanced {…} groups; a lone { or } is text
     if (t[i] === "{") { if (!depth++) from = i; } else if (t[i] === "}" && depth && !--depth) spans.push([from, i + 1]);
   }
-  for (const m of t.matchAll(MARKUP_ANY)) spans.push([m.index, m.index + m[0].length]);
+  for (const m of t.matchAll(anyNow)) spans.push([m.index, m.index + m[0].length]);
   const merged = [];
   for (const [a, b] of spans.sort((x, y) => x[0] - y[0])) {
     const last = merged.at(-1);
@@ -101,7 +135,7 @@ const plainText = (s) => (String(s ?? "").includes("{") ? mapText(String(s), (x)
  *  over the whole line, so a lookaround sees a tag's own character where the check sees the neutral one: both are \S,
  *  neither a letter. A match is the characters it changes, its context in lookarounds. */
 function outsideMarkup(t, re, to) {
-  const marks = [...t.matchAll(MARKUP_ANY)].map((m) => [m.index, m.index + m[0].length]);
+  const marks = [...t.matchAll(anyNow)].map((m) => [m.index, m.index + m[0].length]);
   let out = "", at = 0;
   for (const m of t.matchAll(re)) {
     const a = m.index, b = a + m[0].length;
@@ -254,11 +288,11 @@ export function hasWords(s) {
 // A Ukrainian abbreviation's own dot at the end — "%d міс.", "{0} хв.", "тис." — is not a sentence's end (DEF-129: Until
 // Then's "%dmo" got a warning; Windblown's «(увімк./вимк.)», 2026-12-12); a short word's dot ("Пуск.") still is, and so are «див» / «см», words too (DEF-130).
 const ABBR_DOT = /(?<!\p{L})(?:міс|хв|год|сек|тис|млн|млрд|шт|грн|стор|напр|рр?|ст|км|кг|мм|увімк|вимк|макс|мін)\.$/u;
-const abbrDot = (s) => ABBR_DOT.test(String(s).replace(TAG, "").replace(/[\s"'»”’)\]]+$/u, ""));
+const abbrDot = (s) => ABBR_DOT.test(String(s).replace(tagNow, "").replace(/[\s"'»”’)\]]+$/u, ""));
 
 // the last sentence mark of a line, past closing quotes / brackets: "." "!" "?" "…" ":" ";" or ""
 function endMark(s) {
-  const t = String(s).replace(TAG, "").replace(/[\s"'»”’)\]]+$/u, "");
+  const t = String(s).replace(tagNow, "").replace(/[\s"'»”’)\]]+$/u, "");
   const quest = /([?!])(?:\.{2,3}|…)$/.exec(t);                   // Ukrainian «Що?..» «Стій!..» end with ? / ! (DEF-34)
   if (quest) return quest[1];
   if (/(\.\.\.|…|[—–])$/.test(t)) return "…";                    // cut-off speech: "your—" and "свій…" agree
@@ -286,7 +320,7 @@ function compiled(glossary) {
 }
 
 // the markup blanked out to as many characters (a hit's offsets stay the line's)
-const blankMarks = (x) => x.replace(PLACEHOLDER, (m) => "\u0001".repeat(m.length)).replace(TAG, (m) => "\u0001".repeat(m.length));
+const blankMarks = (x) => x.replace(PLACEHOLDER, (m) => "\u0001".repeat(m.length)).replace(tagNow, (m) => "\u0001".repeat(m.length));
 // the glossary translations' words, lower case — per compiled glossary (rebuilt with it)
 const glossWordCache = new WeakMap();
 function glossWords(glossary) {
@@ -314,18 +348,41 @@ function russianismsAt(bt, s, opts) {
 /** The dictionaries' hints in one line — not issues: `checkProject` keeps them apart (`hints`), the Problems count and
  *  the warning before an install never see them. Only with `ruHints.on`, a Ukrainian target; a lemma the person
  *  decided (on the list, or «not a Russianism» — `never`) and a word the short list or the glossary has are left out. */
-export function ruHintsOf(source, target, opts = {}) {
+export function ruHintsOf(source, target, opts = {}) { return reading(opts.policy, () => hintsOf(source, target, opts)); }
+function hintsOf(source, target, opts) {
   const rh = opts.ruHints, t = String(target ?? "");
   if (!rh?.on || !isUkrainian(opts.lang) || !t.trim()) return [];
   const bt = blankMarks(t), skip = glossWords(opts.glossary), known = russianismsIn(bt, String(source ?? ""), skip);
   return hintsIn(bt, rh.table, skip).filter((h) => !rh.add.has(h.lemma) && !rh.never.has(h.lemma) && !overlaps(h, known));
 }
 
+/** A mark that stands for a word the game puts in as it is — always one form ({Rep_PartnerName_ASN} → «Асуна», Echoes of
+ *  Aincrad): a language with cases may write the word itself in the form its sentence needs («запитай Асуну»), so losing
+ *  such a mark is no error. Per game: `policy.wordMarks` = how those marks begin (["{Rep_"]); none by default. One the
+ *  source doesn't have is still an error. */
+export const isWordMark = (mark, policy) => (policy?.wordMarks || []).some((p) => mark.startsWith(p));
+/** `policy.wordMarks` as given → the usable beginnings (a `{` and 2–40 letters, digits, `_`, `.`; at most 10). */
+export const cleanWordMarks = (x) => [...new Set((Array.isArray(x) ? x : []).filter((p) => typeof p === "string" && /^\{[\w.]{2,40}$/.test(p)))].slice(0, 10);
+
+/** An argument the game gives EVERY text, though the source uses it nowhere ({Gender}, the hero's, in Echoes of Aincrad: the
+ *  French has `{Gender}|gender(attaqué,attaquée)` where the English has no mark): a translation may add it, but only with
+ *  its forms — alone it would print its value. Per game: `policy.formMarks` (["{Gender}"]); none by default. */
+export const isFormMark = (mark, policy, target) => (policy?.formMarks || []).includes(mark)
+  && String(target).split(mark).slice(1).every((rest) => rest.startsWith("|gender("));
+/** `policy.formMarks` as given → the usable ones (whole `{Name}` marks; at most 10). */
+export const cleanFormMarks = (x) => [...new Set((Array.isArray(x) ? x : []).filter((p) => typeof p === "string" && /^\{\w{1,40}\}$/.test(p)))].slice(0, 10);
+
+/** A word in square brackets that is TEXT, in a game whose brackets are never tags (DEF-270: "[Explorer]" signs a quest in Echoes
+ *  of Aincrad, whose real tags are `<…>`). It looks like `[player]` of another game, so the game says it: `policy.bracketText:
+ *  true`; off by default. One bare word only: `[/b]`, `[color=red]`, `[wave a=1]` stay tags. */
+export const isBracketText = (mark, policy) => policy?.bracketText === true && /^\[[A-Za-z_][\w.-]*\]$/.test(mark);
+
 /** The issues of one line. `opts`: { lang, max, policy, glossary, blank, ruHints }. An empty translation has none — but one left
  *  blank on purpose (`blank`: the store's mark) answers for the game's markup: a source placeholder or tag it drops is
  *  the `placeholders` / `tags` error (the game may need it); nothing else is checked in it (no `untranslated`, no end
  *  mark, no spaces — an empty line is meant to say nothing). */
-export function checkLine(source, target, opts = {}) {
+export function checkLine(source, target, opts = {}) { return reading(opts.policy, () => lineIssues(source, target, opts)); }
+function lineIssues(source, target, opts) {
   const s = String(source ?? ""), t = String(target ?? "");
   if (!t.trim() && !opts.blank) return [];
   const out = [];
@@ -333,8 +390,10 @@ export function checkLine(source, target, opts = {}) {
   const policy = opts.policy || defaultPolicy(opts.lang);
 
   const cs = cutForms(s), ct = cutForms(t);                        // the forms of plurals apart (above)
-  for (const [kind, re] of [["placeholders", PLACEHOLDER], ["tags", TAG]]) {
-    const { missing, extra } = compareMarks(cs, ct, re);
+  for (const [kind, re] of [["placeholders", PLACEHOLDER], ["tags", tagNow]]) {
+    const { missing: lost, extra: added } = compareMarks(cs, ct, re);
+    const extra = added.filter((m) => !isFormMark(m, policy, t) && !isBracketText(m, policy));
+    const missing = t.trim() ? lost.filter((m) => !isWordMark(m, policy) && !isBracketText(m, policy)) : lost;   // a blank line wrote no word instead
     if (missing.length || extra.length) add(kind, { missing, extra });
   }
   if (!t.trim()) return out;                                       // blank on purpose: the markup only
@@ -354,7 +413,7 @@ export function checkLine(source, target, opts = {}) {
   const same = normalize(s) === normalize(t);
   // the reader's text (plainText): a Smart String's syntax — {Comp.HasDifficulty: …|} — is no word of the line; its forms' words are (2026-12-12, Windblown)
   const latinOnly = CYRILLIC_TARGETS.test(opts.lang || "") && !CYR.test(t) && list(plainText(t), /[A-Za-z]{3,}/g).filter((w) => !/^[A-Z0-9]+$/.test(w)).length >= 2;
-  if (hasWords(plainText(s)) && (same || latinOnly)) add("untranslated", { same });
+  if (hasWords(plainText(s)) && (same || latinOnly) && !isKeyName(s)) add("untranslated", { same });
   if (isUkrainian(opts.lang)) {                                     // the author's word, 2026-11-28: a warning, as every kind
     const found = russianLetters(t);
     if (found.length) add("russian", { found });
@@ -373,7 +432,9 @@ export function checkLine(source, target, opts = {}) {
     if (terms.length) add("glossary", { terms });
   }
 
-  const em = endMark(s), et = endMark(t);
+  // a bracket word that is text ends the line with its `]` on both sides: [Explorer] / [Дослідник] (the space = no tag for TAG)
+  const said = (x) => (policy.bracketText === true ? x.replace(/\[([A-Za-z_][\w.-]*)\]/g, "[$1 ]") : x);
+  const em = endMark(said(s)), et = endMark(said(t));
   if (em !== et && !(em === "." && et === "…") && !(em === "…" && et === ".") && !(em === "" && abbrDot(t))) add("punct", { src: em, tgt: et });
   const spaces = [], pt = plainText(t);                            // the reader's text: forms apart, no markup
   const ut = unmark(t), us = unmark(s);                            // spaces inside a tag are the game's (DEF-08)
@@ -417,7 +478,8 @@ export function checkLine(source, target, opts = {}) {
  *  `files` = buildView's [{ file, entries: [{ key, source, target, max?, skip?, blank? }] }]; `opts.ignore` = { "file|key":
  *  [kind] } — what the translator dismissed in a line. Adds "consistency": the same source translated in different
  *  ways (every such line gets it). */
-export function checkProject(files, opts = {}) {
+export function checkProject(files, opts = {}) { return reading(opts.policy, () => projectIssues(files, opts)); }
+function projectIssues(files, opts) {
   const issues = new Map(), bySource = new Map(), ignore = opts.ignore || {}, hints = new Map();
   const put = (id, i) => (issues.get(id) || issues.set(id, []).get(id)).push(i);
   for (const f of files || []) for (const e of f.entries || []) {
@@ -444,7 +506,8 @@ export function checkProject(files, opts = {}) {
 }
 
 /** The mechanical fix of an issue, or null when a person has to decide (placeholders, numbers, wording). */
-export function fixLine(kind, source, target, policy, lang = "uk") {
+export function fixLine(kind, source, target, policy, lang = "uk") { return reading(policy, () => fixed(kind, source, target, policy, lang)); }
+function fixed(kind, source, target, policy, lang) {
   let t = String(target ?? "");
   const s = String(source ?? "");
   if (kind === "plural") return addForms(t, lang);                 // the missing categories, filled from "other"
@@ -454,8 +517,8 @@ export function fixLine(kind, source, target, policy, lang = "uk") {
   }
   if (kind === "dash" && policy?.dash && policy.dash !== "any") {
     const kept = [], bullets = hasBullets(s);                       // a list's bullets stay as the source has them
-    const fixed = outsideMarkup(bullets ? t.replace(BULLET, (m, a, b, c) => (kept.push(c), a + b + "\u0002")) : t, /(?<=^|\s)(?<!\d\s)[-–—](?=\s)|(?<=^|\s)[-–—](?=\s(?!\d))/gm, policy.dash);
-    return bullets ? fixed.replace(/\u0002/g, () => kept.shift()) : fixed;
+    const put = outsideMarkup(bullets ? t.replace(BULLET, (m, a, b, c) => (kept.push(c), a + b + "\u0002")) : t, /(?<=^|\s)(?<!\d\s)[-–—](?=\s)|(?<=^|\s)[-–—](?=\s(?!\d))/gm, policy.dash);
+    return bullets ? put.replace(/\u0002/g, () => kept.shift()) : put;
   }
   if (kind === "quotes" && (policy?.quotes === "«»" || policy?.quotes === "“”")) return fixQuotes(t, policy.quotes);
   if (kind === "spaces") {
@@ -495,7 +558,7 @@ function dropInches(t) {
 function fixQuotes(t, quotes) {
   const [open, close] = quotes, [inOpen, inClose] = quotes === "«»" ? ["„", "“"] : [open, close];
   const kind = new Uint8Array(t.length);                           // 1 = inside a tag, 2 = inside a placeholder (not a tag's)
-  for (const [re, k] of [[PLACEHOLDER, 2], [TAG, 1]]) t.replace(re, (m, at) => { kind.fill(k, at, at + m.length); return m; });
+  for (const [re, k] of [[PLACEHOLDER, 2], [tagNow, 1]]) t.replace(re, (m, at) => { kind.fill(k, at, at + m.length); return m; });
   const near = (i, step) => {                                      // the neighbouring character: a tag looked past
     for (let j = i + step; j >= 0 && j < t.length; j += step) if (kind[j] !== 1) return kind[j] === 2 ? "\u0001" : t[j];
     return "";

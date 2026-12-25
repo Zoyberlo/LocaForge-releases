@@ -47,7 +47,7 @@ export function createHost(pluginId, { builtins = {}, log = () => {}, registerGa
         if (!engineName || typeof impl?.install !== "function") throw new Error("needs engine + install()");
         const opt = (k) => (typeof impl[k] === "function" ? impl[k] : null);
         registry.installers.set(engineName, { pluginId, install: impl.install, uninstall: impl.uninstall, status: impl.status,
-          package: opt("package"), fonts: opt("fonts"), cachedFonts: opt("cachedFonts"), check: opt("check"), live: opt("live"), reload: opt("reload"),
+          package: opt("package"), fonts: opt("fonts"), cachedFonts: opt("cachedFonts"), ownFonts: impl.ownFonts === true, check: opt("check"), live: opt("live"), reload: opt("reload"),
           textures: opt("textures"), textureOriginals: opt("textureOriginals"), separateLocale: opt("separateLocale"), overflows: opt("overflows") });
       });
     },

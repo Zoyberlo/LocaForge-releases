@@ -14,9 +14,11 @@
   import { toast, notifyError, confirmDialog, chooseDialog } from "./lib/notify.js";
   import { icon } from "./lib/icons.js";
   import { askPython, askCpp2il, isNeedPython } from "./lib/python.js";
-  import { fetchInstallStatus, clearGame } from "./lib/gameActions.js";
+  import { fetchInstallStatus, clearGame, isNewLanguage } from "./lib/gameActions.js";
   import { busyAll, following, ended, results, busyId, busy, unbusy, begin, finished, shown, forGame, busyText } from "./lib/gamejobs.js";
-  import { kindOf, slotNameOf, sepError, jobFail, monoWarn, sayXunity, checksOk, keptChoices, installGame, removeGame } from "./lib/installrun.js";
+  import { kindOf, slotNameOf, sepError, jobFail, monoWarn, sayXunity, checksOk, keptChoices, installingKey, installGame, removeGame, askSeparateLocale, ownFontsOk } from "./lib/installrun.js";
+  import { fetchGodotSlots } from "./lib/gameActions.js";
+  import PackagePublish from "./PackagePublish.svelte";
 
   const isAbort = (e) => e?.name === "AbortError";
   let a = null, loading = false, error = "", noFolder = false, steamLangs = null, langScan = false;
@@ -47,6 +49,8 @@
   $: unreal = engine === "Unreal";
   $: godot = engine === "Godot";
   $: described = a?.described || null;                // a game a plugin describes (roadmap D1): its text files, a slot
+  // a described game whose translation is (or, not installed yet, would first be) a language of its own, not one replaced
+  $: howNew = isNewLanguage(described, installed ? installInfo?.slot : prog?.installPrefs?.slot || described?.slots?.[0]);
   $: engineLabel = a?.engine?.label || engine;        // its real engine ("GameMaker"), not "plugin:<id>"
   $: pseudoIn = installed && !!installInfo?.check;    // what is installed is the plugin check's pseudo-translation
   $: live = !!(a && $selected?.appid && !tauri && !$demo);
@@ -330,13 +334,46 @@
   })();
   // ── the player package (Install tab; roadmap stage C): the form is remembered per game (game.json `package`), the
   // authors also across games (lf.pkgAuthors); the slot is the install's ──
-  let pkgVersion = "1.0", pkgAuthors = "", pkgNotes = "", pkgMachine = "none", pkgLbk = false, pkgFor = null, pkgResult = null;
+  let pkgVersion = "1.0", pkgAuthors = "", pkgNotes = "", pkgMachine = "none", pkgFor = null, pkgResult = null;
+  // the package's VARIANTS (docs/PLAN-PUBLISH-VARIANTS-2026-12.md): each a way into the game + which zips it gets.
+  // `way`: "follow" = the work page's «Гра» tab's choices (as before variants), "sep" / "overlay" (Unity's separate
+  // locale or not), "slot:<code>" (a slot-based game). The first variant follows the tab unless changed here, so the
+  // install's choices stay the tab's own; the others keep theirs in game.json `package.variants`.
+  let pkgVariants = [], pkgTab = "build", pkgBump = 0;
+  const wayOf = (v) => (v.follow ? "follow" : v.slot && kindOf(a) !== "unity" ? `slot:${v.slot}` : v.separateLocale ? "sep" : "overlay");
   $: if (prog && pkgFor !== $selected?.appid) {
-    pkgFor = $selected?.appid; pkgResult = results[`package:${pkgFor}`] || null;
+    pkgFor = $selected?.appid; pkgResult = results[`package:${pkgFor}`] || null; pkgTab = "build";
     const p = prog.package || {};
     pkgVersion = p.version || "1.0"; pkgAuthors = p.authors ?? getPref("lf.pkgAuthors", ""); pkgNotes = p.notes || "";
-    pkgMachine = p.machine || (prog.machine ? "unedited" : "none"); pkgLbk = !!p.lbk;
+    pkgMachine = p.machine || (prog.machine ? "unedited" : "none");
+    pkgVariants = (Array.isArray(p.variants) && p.variants.length ? p.variants : [{ name: "", follow: true, archive: true, lbk: !!p.lbk }])
+      .map((v) => ({ name: v.name || "", way: wayOf(v), archive: v.archive !== false, lbk: !!v.lbk }));
   }
+  $: pkgLbk = pkgVariants.some((v) => v.lbk);
+  // the ways a variant can pick: the engine part's own choices, as the «Гра» tab offers them
+  let pkgWays = [], pkgWaysFor = null;
+  $: if (a && prog && extracted && pkgWaysFor !== $selected?.appid) loadPkgWays();
+  async function loadPkgWays() {
+    const appid = String($selected?.appid), an = a;
+    pkgWaysFor = $selected?.appid;
+    const kind = kindOf(an), ways = [];
+    if (kind === "unity") {
+      const r = await askSeparateLocale(appid, an, true);
+      if (r?.eligible) ways.push("sep");
+      if (!r?.required) ways.push("overlay");
+    } else if (kind === "godot") (await fetchGodotSlots(an.godot).catch(() => [])).forEach((s) => ways.push(`slot:${s}`));
+    else if (kind === "described") (an.described?.slots || []).forEach((s) => ways.push(`slot:${s}`));
+    if (shown(appid)) pkgWays = ways;
+  }
+  const wayLabel = (w, $t) => w === "follow" ? $t("gp.pkg.way.follow") : w === "sep" || isNewLanguage(described, w.slice(5)) ? $t("gp.pkg.way.sep") : w === "overlay" ? $t("gp.pkg.way.overlay")
+    : $t("gp.pkg.way.slot", { slot: slotNameOf(described, w.slice(5)) });
+  function addVariant() {
+    // a follower counts as the way the «Гра» tab gives it, so a second variant offers the other one
+    const used = new Set(pkgVariants.map((v) => (v.way === "follow" && kindOf(a) === "unity" ? (pkgChoices?.separateLocale ? "sep" : "overlay") : v.way)));
+    pkgVariants = [...pkgVariants, { name: "", way: pkgWays.find((w) => !used.has(w)) || "follow", archive: true, lbk: false }];
+  }
+  function removeVariant(i) { pkgVariants = pkgVariants.filter((_, k) => k !== i); }
+  $: pkgNothing = !pkgVariants.some((v) => v.archive || (v.lbk && !godot));
   // Unity before 6 (and an unknown version): TextMeshPro's Cyrillic font is XUnity's arialuni bundle (Arial Unicode MS),
   // which only our installer fetches on the player's PC — the LBK zip goes without it (tools/install_runtime.py
   // tmp_font_for_version decides the same way)
@@ -351,8 +388,11 @@
     if (shown(appid)) pkgChoices = c;
   }
   $: pkgHow = !pkgChoices ? "" : $t("gp.pkg.how", { how: (kindOf(a) === "unity" ? $t(pkgChoices.separateLocale ? "gp.pkg.how.sep" : "gp.pkg.how.overlay")
-    : $t(unreal ? "gp.pkg.how.culture" : "gp.pkg.how.slot", { slot: slotNameOf(described, pkgChoices.slot) }))
-    + (pkgChoices.fonts.length ? $t("gp.pkg.how.fonts", { n: pkgChoices.fonts.length }) : "") });
+    : $t(isNewLanguage(described, pkgChoices.slot) ? "gp.pkg.how.sep" : unreal ? "gp.pkg.how.culture" : "gp.pkg.how.slot", { slot: slotNameOf(described, pkgChoices.slot) }))
+    + (pkgFonts ? $t("gp.pkg.how.fonts", { n: pkgFonts }) : "") });
+  // the fonts a package replaces: the ticked ones and the person's own files (one font may be in both)
+  // (a described game's bitmap fonts aren't in a package yet: said apart, `gp.pkg.noLetters`)
+  $: pkgFonts = described ? 0 : new Set([...(pkgChoices?.fonts || []), ...(pkgChoices?.ownFonts || []).map((f) => f.path)]).size;
   // the tech card's system in the interface language: the detector's "(encrypted)" tag is English
   $: systemShown = a?.localization?.encrypted && / \(encrypted\)$/.test(a.localization.system || "")
     ? `${a.localization.system.replace(/ \(encrypted\)$/, "")} (${$t("lib.meta.encrypted")})` : a?.localization?.system;
@@ -360,7 +400,7 @@
   const dirOf = (p) => String(p || "").replace(/[\\/][^\\/]*$/, "");
   async function makePackage() {
     const appid = $selected?.appid;
-    if (!(await checksOk(String(appid), "gp.qa.confirmPackage"))) return;
+    if (!(await checksOk(String(appid), "gp.qa.confirmPackage")) || !(await ownFontsOk(String($selected?.appid)))) return;
     let dir;
     try { dir = (await getJson(`/api/pick-folder?title=${encodeURIComponent($t("gp.pkg.pickTitle"))}`)).path; } catch (e) { return notifyError(e.message); }
     if (!dir || !shown(appid)) return;
@@ -372,8 +412,12 @@
     // how it goes into the game = the choices kept on the work page's «Гра» tab (docs/PLAN-GAME-PAGE-2026-12.md step 2)
     const c = await keptChoices({ appid, analysis: an, prog, installInfo, forPackage: true });
     if (!shown(appid)) return;
+    // each variant: its way resolved against the tab's choices (the fonts are always the tab's)
+    const variants = pkgVariants.map((v) => ({ name: v.name.trim(), follow: v.way === "follow", fonts: c.fonts, archive: v.archive, lbk: v.lbk && !godot,
+      ...(v.way === "follow" ? { slot: c.slot, separateLocale: c.separateLocale } : v.way === "sep" ? { slot: c.slot, separateLocale: true }
+        : v.way === "overlay" ? { slot: c.slot, separateLocale: false } : { slot: v.way.slice(5), separateLocale: false }) }));
     const body = { appid: sel.appid, name, analysis: an, target: "uk", slot: c.slot, version: pkgVersion, authors: pkgAuthors,
-      notes: pkgNotes, machine: pkgMachine, lbk: pkgLbk && !godot, outDir: dir, fonts: c.fonts, ...(c.separateLocale ? { separateLocale: true } : {}) };
+      notes: pkgNotes, machine: pkgMachine, lbk: variants[0].lbk, outDir: dir, fonts: c.fonts, ...(variants[0].separateLocale ? { separateLocale: true } : {}), variants };
     const job = begin({ kind: "package", appid, name: nm, key: "gp.pkg.building", label: "gp.job.package" });
     let again = false, s = null;                          // Python was installed on the way (a Unity game): build it now
     try {
@@ -390,7 +434,10 @@
   function packageSaid(appid, nm, s) {
     if (s.error) return notifyError(forGame(appid, nm, sepError(s.error)));
     results[`package:${appid}`] = s.result;
-    toast(forGame(appid, nm, $t("gp.pkg.done", { file: baseName(s.result?.zip) })), "success", 7000);
+    if (shown(appid)) { pkgResult = s.result; pkgBump++; }
+    const okN = (s.result?.variants || []).filter((v) => !v.error).length;
+    toast(forGame(appid, nm, okN > 1 ? $t("gp.pkg.doneMany", { n: okN }) : $t("gp.pkg.done", { file: baseName(s.result?.zip || s.result?.lbkZip) })), "success", 7000);
+    for (const v of (s.result?.variants || []).filter((x) => x.error)) notifyError(forGame(appid, nm, $t("gp.pkg.variantFailed", { name: v.name, why: sepError(v.error) })));
   }
   function launch() { postQuiet("/api/launch-game", { appid: $selected.appid }); toast($t("cap.launched"), "info"); }
   function play() { postQuiet("/api/launch-game", { appid: $selected.appid }); toast($t("lib.launched", { name }), "info"); }
@@ -436,7 +483,7 @@
       const u = `${url}?appid=${encodeURIComponent(appid)}`;
       getJson(u).then(async (s0) => {
         if (s0.total == null || s0.finished || following.has(`${kind}:${appid}`)) return;   // another poll took it meanwhile
-        const job = begin({ kind, appid, name: nm, key, label });
+        const job = begin({ kind, appid, name: nm, key: kind === "install" ? installingKey(a) : key, label });
         let s = null;
         try { s = await pollJob(u, job.tick, { signal: job.signal }); } catch (e) { if (!isAbort(e)) notifyError(forGame(appid, nm, e.message)); }
         finally { job.end(); }
@@ -664,9 +711,9 @@
           <article class="card">
             <h3>{$t("gp.how")}</h3>
             {#if described}
-              <p>{$t("gp.how.described", { name: described.name })}</p>
+              <p>{$t(howNew ? "gp.how.describedNew" : "gp.how.described", { name: described.name })}</p>
               <ul class="checks">
-                {#each ["gp.how.backup", "gp.how.oneClick", "gp.how.describedFont"] as k}<li>{@html icon("check", 14)}<span>{$t(k)}</span></li>{/each}
+                {#each [howNew ? "gp.how.adds" : "gp.how.backup", "gp.how.oneClick", "gp.how.describedFont"] as k}<li>{@html icon("check", 14)}<span>{$t(k)}</span></li>{/each}
               </ul>
             {:else}
               <p>{$t(unreal ? "gp.how.ue" : godot ? "gp.how.godot" : "gp.how.unity")}</p>
@@ -683,7 +730,15 @@
         <article class="card pkgcard">
           <h3>{$t("gp.pkg.title")}</h3>
           <p class="sub">{$t("gp.pkg.sub")}</p>
+          <!-- three tabs (the author, 2026-12-17): building the zips, then what each place they are published in needs -->
+          <div class="ptabs" role="tablist" aria-label={$t("gp.pkg.title")}>
+            <button role="tab" aria-selected={pkgTab === "build"} on:click={() => (pkgTab = "build")} data-tip={$t("gp.pkg.tab.buildTip")}>{$t("gp.pkg.tab.build")}</button>
+            <button role="tab" aria-selected={pkgTab === "lbk"} on:click={() => (pkgTab = "lbk")} data-tip={$t("gp.pkg.tab.lbkTip")}>{$t("gp.pkg.tab.lbk")}</button>
+            <button role="tab" aria-selected={pkgTab === "guide"} on:click={() => (pkgTab = "guide")} data-tip={$t("gp.pkg.tab.guideTip")}>{$t("gp.pkg.tab.guide")}</button>
+          </div>
+          {#if pkgTab === "build"}
           {#if pkgHow}<p class="note">{pkgHow} <button class="gbtn btn-sm" on:click={() => openWork("game")}>{$t("gp.pkg.change")}</button></p>{/if}
+          {#if described?.fonts}<p class="warnline">{$t("gp.pkg.noLetters")}</p>{/if}
           <div class="pkg">
             <label><span>{$t("gp.pkg.version")}</span><input class="field" bind:value={pkgVersion} maxlength="32" /></label>
             <label><span>{$t("gp.pkg.authors")}</span><input class="field" bind:value={pkgAuthors} maxlength="200" placeholder={$t("gp.pkg.authorsPh")} /></label>
@@ -696,14 +751,42 @@
             <label class="full"><span>{$t("gp.pkg.notes")}{#if histNote && !pkgNotes.includes(histNote)}<button type="button" class="gbtn btn-sm fromhist" on:click={() => (pkgNotes = pkgNotes.trim() ? `${pkgNotes.trim()}\n${histNote}` : histNote)} data-tip={histNote}>{$t("gp.pkg.fromHist")}</button>{/if}</span><textarea class="field" rows="2" bind:value={pkgNotes} maxlength="2000" placeholder={$t("gp.pkg.notesPh")}></textarea></label>
           </div>
           {#if prog?.machine}<p class="note">{$t("gp.pkg.machineHint", { n: fmt(prog.machine) })}</p>{/if}
-          <label class="chk"><input type="checkbox" bind:checked={pkgLbk} disabled={godot} /> {$t(godot ? "gp.pkg.lbkGodot" : "gp.pkg.lbk")}</label>
-          {#if pkgLbk && lbkNoTmpFont}<p class="note">{$t("gp.pkg.lbkTmpFont")}</p>{/if}
-          {#if pkgChoices?.separateLocale}<p class="note">{$t(pkgChoices.il2cpp ? "gp.pkg.sepLocaleIl2cpp" : "gp.pkg.sepLocale")}</p>{/if}
-          <div class="acts">
-            <button class="sbtn" on:click={makePackage} disabled={!canInstall || !!busyMsg || (godot && pkgChoices && !pkgChoices.slot)}>{$t("gp.pkg.build")}</button>
-            {#if pkgResult}<button class="gbtn" on:click={() => postQuiet("/api/open-folder", { dir: dirOf(pkgResult.zip) })}>{$t("gp.pkg.open")}</button>{/if}
+          <div class="vars">
+            <h4>{$t("gp.pkg.v.title")}</h4>
+            <p class="note">{$t("gp.pkg.v.what")}</p>
+            {#each pkgVariants as v, i}
+              <div class="vrow">
+                <input class="field" bind:value={v.name} maxlength="60" aria-label={$t("gp.pkg.v.name")}
+                  placeholder={pkgVariants.length > 1 ? $t("gp.pkg.v.namePh", { n: i + 1 }) : $t("gp.pkg.v.nameOne")} />
+                <select class="field" bind:value={v.way} aria-label={$t("gp.pkg.v.way")}>
+                  {#each ["follow", ...pkgWays] as w}<option value={w}>{wayLabel(w, $t)}</option>{/each}
+                  {#if v.way !== "follow" && !pkgWays.includes(v.way)}<option value={v.way}>{wayLabel(v.way, $t)}</option>{/if}
+                </select>
+                <label class="chk" data-tip={$t("gp.pkg.v.archiveTip")}><input type="checkbox" bind:checked={v.archive} /> {$t("gp.pkg.v.archive")}</label>
+                <label class="chk" data-tip={$t(godot ? "gp.pkg.lbkGodot" : "gp.pkg.v.lbkTip")}><input type="checkbox" bind:checked={v.lbk} disabled={godot} /> LBK</label>
+                {#if pkgVariants.length > 1}<button class="gbtn btn-sm" on:click={() => removeVariant(i)} aria-label={$t("gp.pkg.v.remove")} data-tip={$t("gp.pkg.v.remove")}>✕</button>{/if}
+              </div>
+            {/each}
+            {#if pkgVariants.length < 6}<div><button class="gbtn btn-sm" on:click={addVariant}>{$t("gp.pkg.v.add")}</button></div>{/if}
           </div>
-          {#if pkgResult}<p class="okline">{$t("gp.pkg.made", { file: baseName(pkgResult.zip), n: fmt(pkgResult.count) })}{#if pkgResult.separateLocale} {$t("gp.pkg.madeSep")}{/if}{#if pkgResult.lbkZip} {$t("gp.pkg.madeLbk")}{/if}</p>{/if}
+          {#if pkgLbk && lbkNoTmpFont}<p class="note">{$t("gp.pkg.lbkTmpFont")}</p>{/if}
+          {#if pkgChoices?.separateLocale || pkgVariants.some((v) => v.way === "sep")}<p class="note">{$t(pkgChoices?.il2cpp ? "gp.pkg.sepLocaleIl2cpp" : "gp.pkg.sepLocale")}</p>{/if}
+          <div class="acts">
+            <button class="sbtn" on:click={makePackage} disabled={!canInstall || !!busyMsg || pkgNothing || (godot && pkgChoices && !pkgChoices.slot)}>{$t(pkgVariants.length > 1 ? "gp.pkg.buildMany" : "gp.pkg.build")}</button>
+            {#if pkgResult}<button class="gbtn" on:click={() => postQuiet("/api/open-folder", { dir: dirOf(pkgResult.zip || pkgResult.lbkZip) })}>{$t("gp.pkg.open")}</button>{/if}
+          </div>
+          {#if pkgNothing}<p class="note">{$t("gp.pkg.v.nothing")}</p>{/if}
+          {#if pkgResult}
+            {#each (pkgResult.variants?.length ? pkgResult.variants : [pkgResult]) as r}
+              {#if r.error}<p class="errline">{$t("gp.pkg.variantFailed", { name: r.name, why: sepError(r.error) })}</p>
+              {:else}<p class="okline">{$t("gp.pkg.made", { file: baseName(r.zip || r.lbkZip), n: fmt(r.count) })}{#if r.separateLocale} {$t("gp.pkg.madeSep")}{/if}{#if r.zip && r.lbkZip} {$t("gp.pkg.madeLbk")}{/if}</p>{/if}
+            {/each}
+            <p class="note">{$t("gp.pkg.next")}</p>
+          {/if}
+          {:else}
+            <PackagePublish appid={String($selected?.appid)} mode={pkgTab} bump={pkgBump} busy={!!busyMsg}
+              on:rebuild={async (e) => { if (await checksOk(String($selected?.appid), "gp.qa.confirmPackage") && await ownFontsOk(String($selected?.appid))) packInto(e.detail.dir); }} />
+          {/if}
           {#if !canInstall}<p class="note">{$t("gp.inst.why")}</p>{/if}
         </article>
       {/if}
@@ -832,6 +915,17 @@
   .pkg label.full { grid-column: 1 / -1; }
   .pkg .field { height: 34px; padding: 0 10px; border-radius: var(--r-sm); border: 1px solid var(--border); background: var(--field); color: var(--text); font: 14px var(--font-ui); }
   .chk { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--text2); }   /* the package's LBK tick */
+  /* the package's tabs (as the editor's side tabs) and its variants' rows */
+  .ptabs { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border-soft); margin: 2px 0 4px; }
+  .ptabs button { height: 40px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent;
+    color: var(--text2); font: 500 13.5px var(--font-ui); cursor: pointer; filter: none; }
+  .ptabs button:hover { color: var(--text); filter: none; }
+  .ptabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--brand); }
+  .vars { display: flex; flex-direction: column; gap: 8px; width: min(1000px, 100%); }
+  .vars h4 { margin: 4px 0 0; font-size: 14px; color: var(--text); }
+  .vrow { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(280px, 2fr) auto auto auto; gap: 8px 12px; align-items: center; }
+  .vrow .field { height: 34px; padding: 0 10px; border-radius: var(--r-sm); border: 1px solid var(--border); background: var(--field); color: var(--text); font: 14px var(--font-ui); min-width: 0; }
+  .errline { color: var(--danger) !important; font-size: 13.5px; }
   .fromhist { margin-left: 8px; }
   .hday { display: grid; grid-template-columns: 140px 1fr; gap: 4px 14px; padding: 8px 0; border-top: 1px solid var(--border-soft); font-size: 13.5px; }
   .hday:first-of-type { border-top: 0; }

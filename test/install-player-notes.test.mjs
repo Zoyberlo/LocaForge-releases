@@ -11,7 +11,7 @@ import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { findCsc } from "../src/unreal/csc.mjs";
 import { setupExe } from "../src/package/installer.mjs";
-import { UNITY_PACKAGE_GROUPS, UNITY_LOCALE_GROUP, UNITY_LOCALE_GROUP_IL2CPP, KEEP_IF_FOREIGN } from "../src/install/unity.mjs";
+import { UNITY_PACKAGE_GROUPS, UNITY_LOCALE_GROUP, UNITY_LOCALE_GROUP_IL2CPP, KEEP_IF_FOREIGN, XUNITY_CORE } from "../src/install/unity.mjs";
 import { LOCALE_DLL, LOCALE_CONFIG, LOCALE_IL2CPP_DLL } from "../src/install/locale.mjs";
 
 const canBuildInstaller = process.platform === "win32" && !!findCsc();
@@ -94,6 +94,21 @@ const said = (out) => count(out, "LocaForge.Locale");
     const b = install(pkg, newer);
     assert.equal(said(b.out), 0, b.out);
     assert.ok(has(newer, LOCALE_IL2CPP_DLL));
+    b.remove();
+  } finally { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+(canBuildInstaller ? test : test.skip)("a player's update: the empty folder XUnity left behind isn't taken for XUnity; a real one is left alone (DEF-278)", () => {
+  const pkg = makePackage(UNITY_PACKAGE_GROUPS, null), dirs = [pkg], ours = "BepInEx/plugins/XUnity.AutoTranslator/XUnity.dll";
+  try {
+    const left = game(); dirs.push(left);
+    fs.mkdirSync(path.join(left, "BepInEx", "plugins", "XUnity.AutoTranslator", "Translators"), { recursive: true });
+    const a = install(pkg, left);
+    assert.ok(has(left, ours), "XUnity goes in");
+    a.remove();
+    const real = game({ [XUNITY_CORE]: "the player's" }); dirs.push(real);
+    const b = install(pkg, real);
+    assert.ok(!has(real, ours), "the player's own XUnity is kept as it is");
     b.remove();
   } finally { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); }
 });

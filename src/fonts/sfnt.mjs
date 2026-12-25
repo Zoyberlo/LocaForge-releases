@@ -113,6 +113,11 @@ function nameOf(buf, t, ids) {
   return null;
 }
 
+/** One text of a font's 'name' table by its id (0 = copyright, 13 = licence, 14 = its address), or null. */
+export function fontText(buf, id) {
+  try { return isFont(buf) ? nameOf(buf, tables(buf, faceOffsets(buf)[0]).name, [id]) : null; } catch { return null; }
+}
+
 /** One face: { family, style, weight, italic, has(cp) } or null when it isn't a readable font. */
 export function readFace(buf, base = 0) {
   try {

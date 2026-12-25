@@ -131,6 +131,67 @@ test("a warning doesn't stop a line: it is saved and named (too long for the gam
   assert.equal(target("UI", "menu.level"), "Рівень {0}");
 });
 
+test("what the person dismissed in a line counts for an agent's text too — only the marks that line already lacks (DEF-279)", () => {
+  const D = `${A}_dismissed`, at = (key, source) => lineId("Weapons", key, source), HELD = "[Held] Fires a <b>burning</b> ball {0}.";
+  const HOOK = "[Held] Hooks an enemy.", OLD = "[Held] Old words of <b>it</b>.", now = (key) => store.getLocale(D, "uk").entries.Weapons[key];
+  const say = (...items) => applyLines(D, "uk", { items });
+  try {
+    store.setSource(D, "Dismissed", { source: "en", files: [{ file: "Weapons", entries: [{ key: "a", source: HELD }, { key: "b", source: HOOK }, { key: "c", source: "[Held] Old words." }] }] });
+    store.setEntries(D, "uk", [{ file: "Weapons", key: "a", value: "[Утримання] Випускає <b>палаючу</b> кулю {0}.", mt: true },
+      { file: "Weapons", key: "b", value: "[Утримання] Чіпляє ворога.", mt: true }, { file: "Weapons", key: "c", value: "[Утримання] Старі слова.", mt: true }], { origin: "own" });
+    const again = { id: at("a", HELD), text: "[Утримання] Випускає <b>палаюче</b> ядро {0}.", question: "Куля чи ядро?", variants: ["[Утримання] Випускає <b>вогняне</b> ядро {0}.", "[Утримання] Випускає вогняне ядро {0}."] };
+    assert.deepEqual(say(again).rejected.map((x) => [x.reason, x.lost]), [["markup", ["[Held]"]]]);   // nothing dismissed: refused as ever
+
+    store.setQa(D, "uk", { ignore: { "Weapons|a": ["tags", "punct"], "Weapons|c": ["tags"] } });
+    const r = say(again);
+    assert.deepEqual([r.saved, r.rejected, r.questions], [1, [], 1]);
+    assert.equal(now("a"), again.text);
+    assert.deepEqual(r.variantsDropped.map((d) => [d.reason, d.lost]), [["markup", ["<b>", "</b>"]]]);   // a variant by the same rule
+    // one more lost mark is refused, and named alone; a placeholder was never dismissed
+    assert.deepEqual(say({ id: at("a", HELD), text: "[Утримання] Випускає палаюче ядро {0}." }).rejected[0].lost, ["<b>", "</b>"]);
+    assert.deepEqual(say({ id: at("a", HELD), text: "[Утримання] Випускає <b>палаюче</b> ядро." }).rejected[0].lost, ["{0}"]);
+    assert.deepEqual(say({ id: at("a", HELD), blank: true }).rejected[0].lost.includes("[Held]"), true);   // a blank answers for every mark
+    // a dismissed warning isn't named again, another kind is; ы э ъ ё stay refused whatever was dismissed
+    assert.deepEqual(say({ id: at("a", HELD), text: "[Утримання] Випускає <b>палаюче</b> ядро {0}" }).warnings, []);
+    assert.deepEqual(say({ id: at("a", HELD), text: "[Утримання] Випускає <b>палаюче</b>  ядро {0}." }).warnings[0].issues.map((x) => x.kind), ["spaces"]);
+    store.setQa(D, "uk", { ignore: { "Weapons|a": ["tags", "russian"], "Weapons|c": ["tags"] } });
+    assert.equal(say({ id: at("a", HELD), text: "[Утримання] Выпускает <b>ядро</b> {0}." }).rejected[0].reason, "russian-letters");
+    // another line's dismissal is not this one's
+    assert.equal(say({ id: at("b", HOOK), text: "[Утримання] Ловить ворога." }).rejected[0].reason, "markup");
+    // the game's text changed since: the old text lacks the new marks too, but nobody dismissed those
+    store.setSource(D, "Dismissed", { source: "en", files: [{ file: "Weapons", entries: [{ key: "a", source: HELD }, { key: "b", source: HOOK }, { key: "c", source: OLD }] }] });
+    assert.deepEqual(say({ id: at("c", OLD), text: "[Утримання] Старі слова про це." }).rejected[0].lost, ["[Held]", "<b>", "</b>"]);
+  } finally { for (const d of [store.paths(D).dir, path.join(ROOT, "projects", "_backups", D)]) fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("a word mark of the game's policy: the agent sees it in the batch and may write the word instead", () => {
+  const B = A + "_wm", src = "{Rep_Name_1}: Ask {Rep_Name_2} about {0}.", id = lineId("Talk", "k", src);
+  store.setSource(B, "Word marks", { source: "en", files: [{ file: "Talk", entries: [{ key: "k", source: src }] }] });
+  try {
+    const item = [{ id, text: "{Rep_Name_1}: Спитай Асуну про {0}." }];
+    assert.deepEqual(applyLines(B, "uk", { items: item }).rejected, [{ id, reason: "markup", lost: ["{Rep_Name_2}"], added: [] }]);
+    store.setQa(B, "uk", { policy: { apostrophe: "’", quotes: "«»", dash: "—", wordMarks: ["{Rep_"] } });
+    assert.deepEqual(packLines(B, "uk", {}).policy.wordMarks, ["{Rep_"]);
+    const r = applyLines(B, "uk", { items: item });
+    assert.deepEqual([r.saved, r.rejected, r.warnings], [1, [], []]);
+    assert.deepEqual(applyLines(B, "uk", { items: [{ id, text: "{Rep_Name_1}: Спитай Асуну." }] }).rejected.map((x) => x.lost), [["{0}"]]);
+  } finally { for (const d of [store.paths(B).dir, path.join(ROOT, "projects", "_backups", B)]) fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("bracket words as text (policy.bracketText, DEF-270): not among the batch's marks, and saved translated", () => {
+  const B = A + "_bt", src = "Bring it to me, {0}. [Explorer]", id = lineId("Quest", "k", src);
+  store.setSource(B, "Brackets", { source: "en", files: [{ file: "Quest", entries: [{ key: "k", source: src }] }] });
+  try {
+    const items = [{ id, text: "Принеси це мені, {0}. [Дослідник]" }];
+    assert.deepEqual(packLines(B, "uk", {}).lines[0].marks, ["{0}", "[Explorer]"]);
+    assert.deepEqual(applyLines(B, "uk", { items }).rejected.map((x) => x.lost), [["[Explorer]"]]);
+    store.setQa(B, "uk", { policy: { apostrophe: "’", quotes: "«»", dash: "—", bracketText: true } });
+    assert.deepEqual(packLines(B, "uk", {}).lines[0].marks, ["{0}"]);
+    const r = applyLines(B, "uk", { items });
+    assert.deepEqual([r.saved, r.rejected], [1, []]);
+  } finally { for (const d of [store.paths(B).dir, path.join(ROOT, "projects", "_backups", B)]) fs.rmSync(d, { recursive: true, force: true }); }
+});
+
 test("a person's line and a proofread line are not an agent's to change — unless told to, and then the project is copied first", () => {
   store.setEntry(A, "uk", "UI", "menu.start", "Почати <b>гру</b>", { origin: "own" });        // a person wrote it
   store.addProofRound(A, "uk");

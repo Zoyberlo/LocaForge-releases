@@ -193,6 +193,34 @@ function collectImages(dir, depth, out) {
   }
 }
 
+/** Every cached Steam picture of a game (appcache/librarycache, both layouts), for a publishing page (LBK's banner,
+ *  capsule, logo, thumbnail; a Steam guide's preview) → [{ kind, path, name, w, h }], the largest first per kind.
+ *  `kind` from the file name: hero, header, capsule, portrait, logo, icon, else "other". Blurred copies left out. */
+export function gameImages(appid) {
+  if (!appid) return [];
+  const out = [], seen = new Set();
+  const kindOf = (n) => /library_hero/.test(n) ? "hero" : /header/.test(n) ? "header" : /capsule/.test(n) ? "capsule"
+    : /600x900|portrait/.test(n) ? "portrait" : /logo/.test(n) ? "logo" : /icon/.test(n) ? "icon" : "other";
+  for (const root of findSteamRoots()) {
+    const cache = path.join(root, "appcache", "librarycache"), imgs = [];
+    for (const f of listDir(cache)) {
+      if (!f.startsWith(`${appid}_`) && f !== `${appid}.jpg`) continue;
+      const p = path.join(cache, f), info = imageInfo(p);
+      if (info && info.w > 0 && info.h > 0) imgs.push({ p, name: f.toLowerCase(), info });
+    }
+    const sub = path.join(cache, String(appid));
+    if (isDir(sub)) collectImages(sub, 1, imgs);
+    for (const c of imgs) {
+      if (/blur/.test(c.name) || seen.has(c.p)) continue;
+      seen.add(c.p);
+      let kind = kindOf(c.name.replace(new RegExp(`^${appid}_`), ""));
+      if (kind === "other" && c.info.w / c.info.h >= 0.8 && c.info.w / c.info.h <= 1.25) kind = "icon";   // the hash-named icon
+      out.push({ kind, path: c.p, name: path.basename(c.p), w: c.info.w, h: c.info.h });
+    }
+  }
+  return out.sort((a, b) => a.kind.localeCompare(b.kind) || b.w * b.h - a.w * a.h);
+}
+
 /** Find a cached Steam image for a game (appcache/librarycache). kind = "icon" | "banner" | "logo".
  *  Handles the old flat layout AND the new <appid>/<hash>/<name> layout. Banners are matched by
  *  semantic name (library_hero / library_header) with a dimension-based fallback; icons by smallest square;

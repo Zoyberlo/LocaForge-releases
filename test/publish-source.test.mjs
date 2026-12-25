@@ -80,7 +80,10 @@ test("publish-source: the snapshot tree drops the private files, keeps modes, an
 
 test("publish-source: the public snapshot of this checkout passes its own checks", { skip: !isCheckout && "not a git checkout" }, () => {
   // the tracked files as they are now (a stash commit that no ref holds: nothing in the checkout changes), else HEAD
-  const source = git(REPO, ["stash", "create"]).trim() || "HEAD";
+  // git exits 1 without a word when a file has only a new time, not new content (every CI run, DEF-275): HEAD then too
+  const stash = spawnSync("git", ["stash", "create"], { cwd: REPO, encoding: "utf8" });
+  assert.ok(stash.status === 0 || !stash.stderr.trim(), stash.stderr);
+  const source = stash.stdout.trim() || "HEAD";
   const tree = snapshotTree(source, REPO);
   assert.deepEqual(treeEntries(tree, REPO).filter((e) => isPrivate(e.path)).map((e) => e.path), []);
   const privatePaths = treeEntries(source, REPO).filter((e) => isPrivate(e.path)).map((e) => e.path);

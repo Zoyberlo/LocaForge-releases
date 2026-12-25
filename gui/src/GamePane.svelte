@@ -13,9 +13,9 @@
   import { toast, notifyError, confirmDialog } from "./lib/notify.js";
   import { icon } from "./lib/icons.js";
   import { askPython } from "./lib/python.js";
-  import { fetchInstallStatus, slotOptions, unrealSlotLocales, godotSlotOptions, describedSlotOptions, fetchGodotSlots } from "./lib/gameActions.js";
+  import { fetchInstallStatus, slotOptions, unrealSlotLocales, godotSlotOptions, describedSlotOptions, isNewLanguage, fetchGodotSlots } from "./lib/gameActions.js";
   import { busyAll, busyId, begin, finished, ended, results, following, shown, forGame, busyText } from "./lib/gamejobs.js";
-  import { kindOf, slotNameOf, slWhy, monoKey, monoBad, qaSummary, checksOk, keepChoices, askSeparateLocale, installGame, removeGame } from "./lib/installrun.js";
+  import { kindOf, slotNameOf, slWhy, monoKey, monoBad, qaSummary, checksOk, keepChoices, askSeparateLocale, installGame, removeGame, fetchOwnFonts } from "./lib/installrun.js";
   import LookPane from "./LookPane.svelte";
   import FontsView from "./FontsView.svelte";
 
@@ -38,6 +38,9 @@
   $: chkBusy = $busyAll[busyId("main", here)]?.kind === "check";
   $: fontsBusy = !!$busyAll[busyId("fonts", here)];
   const slotName = (c) => slotNameOf(described, c);
+  // a described game that can take a language of its own (`newLanguage`): the words follow what is installed, else the choice
+  $: newLang = isNewLanguage(described, installed ? installInfo?.slot : slot);
+  $: newTaken = described?.newLanguage?.taken || null;       // the game has files of it that aren't ours: only slots left
 
   let prog = null, installed = false, installInfo = null;
   $: total = prog?.sample ? 0 : (prog?.total || 0);
@@ -71,7 +74,7 @@
     await refreshProgress(); await refreshInstall();
     loadSlots(); loadQa();
     if (k === "unity") loadSeparateLocale();
-    if (k === "unreal" || k === "godot" || (k === "unity" && a.unity?.dataDir)) loadFonts(false);
+    if (k === "unreal" || k === "godot" || (k === "unity" && a.unity?.dataDir) || a.described?.fonts) loadFonts(false);
   }
 
   // ── the slot (Unreal: a new "uk" culture or a language you don't use; Godot / a described game: a language you don't
@@ -123,12 +126,14 @@
   // ── the game's fonts (Unreal stage C2, Godot 4, Unity on demand): scanned once per extracted build (cached server-side).
   // Unreal: the fonts without some of ї є ґ і are checked by default and replaced by Noto Sans; Godot: only listed ──
   let fontScan = null, fontPick = new Set(), fontViewOpen = false;
+  let ownFonts = [];                                      // the person's own font files in the place of game fonts (Unreal)
   async function loadFonts(fresh) {
     const id = String(appid), nm = name, an = a, build = prog?.buildid || null, onDemand = engine === "Unity";
     if (!fresh) {
       let cached = null;
       try { cached = (await getJson(`/api/fonts?appid=${encodeURIComponent(id)}&engine=${encodeURIComponent(an?.engine?.name || "")}`)).fonts; } catch { /* none */ }
-      if (cached && (cached.buildid || null) === build) { if (id === String(appid)) useFonts(cached); return; }
+      if (cached?.old && id === String(appid)) useFonts(cached);   // shown while the packages' own fonts are read too (DEF-282)
+      if (cached && !cached.old && (cached.buildid || null) === build) { if (id === String(appid)) useFonts(cached); return; }
       if (onDemand) { if (id === String(appid) && cached) useFonts(cached); return; }   // an older build's scan is shown, a new one asked for
     }
     if (following.has(`fonts:${id}`)) return;               // this game's scan is under way: its end comes through `ended`
@@ -149,6 +154,8 @@
   /** A scan's fonts: the kept pick (only paths this scan has), else the scan's defaults. */
   function useFonts(r) {
     fontScan = r;
+    const id = String(appid);
+    if (r.replace !== false) fetchOwnFonts(id).then((l) => { if (id === String(appid)) ownFonts = l; });
     const kept = prog?.installPrefs?.fonts, has = new Set((r.rows || []).map((x) => x.path));
     fontPick = new Set(Array.isArray(kept) ? kept.filter((p) => has.has(p)) : (r.defaults || []));
   }
@@ -156,9 +163,10 @@
   function togglePath(p, on) { const next = new Set(fontPick); on ? next.add(p) : next.delete(p); pickFonts(next); }
   function toggleFamily(f, on) { const next = new Set(fontPick); for (const p of f.paths) on ? next.add(p) : next.delete(p); pickFonts(next); }
   $: fontFamilies = Object.values((fontScan?.rows || []).filter((r) => r.verdict === "missing").reduce((m, r) => {
-    const k = r.family || r.path; (m[k] ||= { family: k, paths: [], missingUk: r.missingUk, cjk: r.cjk }).paths.push(r.path); return m;
+    const k = r.family || r.path; (m[k] ||= { family: k, paths: [], missingUk: r.missingUk, cjk: r.cjk, added: r.added }).paths.push(r.path); return m;
   }, {}));
   $: fontCounts = Object.fromEntries(["ok", "missing", "none", "unreadable"].map((v) => [v, (fontScan?.rows || []).filter((r) => r.verdict === v).length]));
+  $: fontBitmap = fontScan?.kind === "bitmap";             // a described game's bitmap fonts: letters added, nothing replaced
   $: fontReplace = fontScan?.replace !== false;            // Godot: listed, not replaced
   $: fontNamesOf = (() => {                               // Godot: the families by verdict; a subset of a complete family by its file
     const rows = fontScan?.rows || [], okFamily = new Set(rows.filter((r) => r.verdict === "ok").map((r) => r.family));
@@ -166,15 +174,18 @@
     return { missing: names("missing"), none: names("none") };
   })();
   $: fontNeedsNode = (fontScan?.rows || []).some((r) => r.why === "zstd");   // Godot 4 fonts need zstd (Node 22.15+)
-  $: fontNoText = !!fontScan && !fontCounts.ok && !fontCounts.missing;     // no font with Cyrillic found at all
+  // Unreal: the fonts inside the game's packages (DEF-282) — named, never replaced
+  $: fontInline = [...new Set((fontScan?.inline || []).filter((r) => r.verdict === "missing").map((r) => r.family || r.path))];
+  $: fontNoText = !!fontScan && !fontCounts.ok && !fontCounts.missing && !(fontScan.inline || []).some((r) => r.verdict !== "none");   // no font with Cyrillic found at all
 
   // ── install / the pseudo-translation / restore: the choices made here are kept for the game first ──
   async function install() {
     if (!canInstall) return;
     const id = String(appid);
     if (!(await checksOk(id, "gp.qa.confirmInstall"))) return;
-    keepChoices(id, { slot, fonts: [...fontPick], separateLocale: sepLocale });
-    await installGame({ appid: id, name, analysis: a, slot, fonts: [...fontPick], separateLocale: useSep });
+    const fonts = described && !fontScan ? null : [...fontPick];   // no scan yet = no choice made: the installer's own
+    keepChoices(id, { slot, ...(fonts ? { fonts } : {}), separateLocale: sepLocale });
+    await installGame({ appid: id, name, analysis: a, slot, fonts, separateLocale: useSep });
   }
   async function installPseudo() {
     if (!extracted) return;
@@ -211,7 +222,8 @@
       restored: fmt(s.restored), removed: fmt(s.removed), changed: (s.changed || []).join(", "), by: s.by || "",
       example: s.wrong?.[0]?.id || "",
       error: s.error ? `: ${s.error}` : s.kept?.length ? `: ${s.kept.join(", ")}` : "" };
-    return $t(`gp.chk.${s.ok ? "s" : "f"}.${s.id}`, v);
+    const added = s.ok && (s.id === "install" || s.id === "kept") && isNewLanguage(described, chk?.slot);   // not «over» a language
+    return $t(`gp.chk.${s.ok ? "s" : "f"}.${s.id}${added ? "New" : ""}`, v);
   }
   const fontVerdict = (f) => (!f.cyrillic ? $t("gp.chk.font.noCyr") : f.missingUk.length ? $t("gp.chk.font.lacks", { letters: f.missingUk.join(" ") }) : $t("gp.chk.font.ok"));
 
@@ -238,15 +250,16 @@
       <p class="sub">{$t("gp.chk.sub", { name: described.name })}</p>
       {#if a.pluginBuild}<p class="warnline">{$t("gp.plugBuild", { name: described.name, tested: a.pluginBuild.tested.join(", "), current: a.pluginBuild.current })}</p>{/if}
       <div class="chkrow">
-        <label class="chkslot"><span>{$t("gp.chk.slot")}</span>
+        <label class="chkslot"><span>{$t(isNewLanguage(described, described.slots[0]) ? "gp.inst.slotUe" : "gp.chk.slot")}</span>
           <select class="field" bind:value={chkSlot} disabled={chkBusy || installed}>
-            {#each described.slots as c}<option value={c}>{slotName(c)}</option>{/each}
+            {#if isNewLanguage(described, described.slots[0])}{#each describedSlotOptions(described, $t, langName) as o}<option value={o.value}>{o.label}</option>{/each}
+            {:else}{#each described.slots as c}<option value={c}>{slotName(c)}</option>{/each}{/if}
           </select></label>
         <label class="chk"><input type="checkbox" bind:checked={chkKeep} disabled={chkBusy || installed} /> {$t("gp.chk.keep")}</label>
         <button class="pbtn" on:click={runCheck} disabled={chkBusy || !!busyMsg || installed}>{$t("gp.chk.run")}</button>
       </div>
       {#if pseudoIn}
-        <p class="warnline">{$t("gp.chk.pseudoIn", { slot: slotName(installInfo.slot) })} <button class="gbtn btn-sm" on:click={remove}>{$t("gp.inst.restore")}</button></p>
+        <p class="warnline">{$t(newLang ? "gp.chk.pseudoInNew" : "gp.chk.pseudoIn", { slot: slotName(installInfo.slot) })} <button class="gbtn btn-sm" on:click={remove}>{$t("gp.inst.restore")}</button></p>
       {:else if installed}<p class="note">{$t("gp.chk.installedFirst")}</p>{/if}
       {#if chk}
         <ol class="chksteps">
@@ -255,7 +268,8 @@
         <p class={chk.ok ? "okline" : "warnline"}>{$t(chk.ok ? (chk.kept ? "gp.chk.okKept" : "gp.chk.ok") : "gp.chk.failed", { slot: slotName(chk.slot) })}</p>
         <div class="chkfonts">
           <b>{$t("gp.chk.fonts")}</b>
-          {#if chk.fonts?.length}
+          {#if described.fonts}<p class="note">{$t("gp.chk.bitmapFonts")}</p>
+          {:else if chk.fonts?.length}
             <ul>{#each chk.fonts as f}<li class:bad={!f.cyrillic || f.missingUk.length}>{f.family}{f.style && !/^(regular|normal)$/i.test(f.style) ? ` ${f.style}` : ""} — {fontVerdict(f)} <span class="dim mono">{f.rel}</span></li>{/each}</ul>
             <p class="note">{$t("gp.chk.fontsNote", { slot: slotName(chk.slot) })}</p>
           {:else}<p class="note">{$t("gp.chk.noFonts")}</p>{/if}
@@ -267,14 +281,14 @@
     <article class="card">
       <span class="badge {pseudoIn ? 'warn' : installed ? 'ok' : canInstall ? 'brand' : ''}">{pseudoIn ? $t("gp.chk.badge") : installed ? $t("badge.installed") : canInstall ? $t("gp.inst.ready") : $t("gp.inst.notReady")}</span>
       <h2>{installed && !pseudoIn ? $t("gp.v.installed.title") : total ? $t("gp.inst.title", { done: fmt(done), total: fmt(total) }) : $t("gp.text.none")}</h2>
-      <p class="sub">{described ? $t("gp.how.described", { name: described.name }) : $t(unreal ? "gp.how.ue" : godot ? "gp.how.godot" : "gp.how.unity")} {$t("gp.inst.safe")}</p>
-      {#if pseudoIn}<p class="warnline">{described ? $t("gp.chk.pseudoIn", { slot: slotName(installInfo.slot) }) : $t(unreal || godot ? "gp.pseudo.inSlot" : "gp.pseudo.in")}</p>{/if}
+      <p class="sub">{described ? $t(newLang ? "gp.how.describedNew" : "gp.how.described", { name: described.name }) : $t(unreal ? "gp.how.ue" : godot ? "gp.how.godot" : "gp.how.unity")} {$t("gp.inst.safe")}</p>
+      {#if pseudoIn}<p class="warnline">{described ? $t(newLang ? "gp.chk.pseudoInNew" : "gp.chk.pseudoIn", { slot: slotName(installInfo.slot) }) : $t(unreal || godot ? "gp.pseudo.inSlot" : "gp.pseudo.in")}</p>{/if}
       {#if installed && installInfo?.separateLocale}<p class="okline">{$t("gp.sep.installed", { lines: fmt(installInfo.separateLocale.lines), tables: fmt(installInfo.separateLocale.tables) })}</p>{/if}
       {#if described && a.pluginBuild}<p class="warnline">{$t("gp.plugBuild", { name: described.name, tested: a.pluginBuild.tested.join(", "), current: a.pluginBuild.current })}</p>{/if}
       {#if godot && !fontScan}<p class="warnline">{$t("gp.inst.godotFont")}</p>{/if}
       <!-- a Unity game that ships its own MonoMod (Haste): what the install did (or will do) with Doorstop's search path -->
       {#if !unreal && !godot && !described && a.unity?.ownMonoMod?.length}<p class={monoBad(monoState) ? "warnline" : "note"}>{$t(monoKey(monoState))}</p>{/if}
-      {#if unreal || godot || unityGame}
+      {#if unreal || godot || unityGame || described?.fonts}
         <div class="fonts">
           <div class="fonts-head"><b>{$t("gp.fonts.title")}</b>
             {#if fontsBusy}<span class="dim">{$t("gp.fonts.scanning")}</span>
@@ -282,12 +296,14 @@
           </div>
           {#if unityGame && !fontScan && !fontsBusy}<p class="sub">{$t("gp.fonts.unityWhat")}</p>{/if}
           {#if fontScan}
-            <p class="sub">{$t(fontReplace ? "gp.fonts.summary" : "gp.fonts.summaryGodot", fontCounts)}</p>
+            <p class="sub">{$t(fontBitmap ? "gp.fonts.bitmap" : fontReplace ? "gp.fonts.summary" : "gp.fonts.summaryGodot", fontCounts)}</p>
             {#if fontReplace}
               {#each fontFamilies as f}
                 <label class="slot"><input type="checkbox" checked={f.paths.every((p) => fontPick.has(p))} on:change={(e) => toggleFamily(f, e.currentTarget.checked)} />
-                  <span>{f.family}{#if f.paths.length > 1}<span class="dim">&nbsp;· {$t("gp.fonts.faces", { n: f.paths.length })}</span>{/if} — {$t("gp.fonts.lacks", { letters: f.missingUk.join(" ") })}{#if f.cjk}<br /><span class="dim">{$t("gp.fonts.cjk")}</span>{/if}</span></label>
+                  <span>{f.family}{#if f.paths.length > 1}<span class="dim">&nbsp;· {$t("gp.fonts.faces", { n: f.paths.length })}</span>{/if} — {fontBitmap ? $t("gp.fonts.adds", { letters: (f.added || []).join(" ") }) : $t("gp.fonts.lacks", { letters: f.missingUk.join(" ") })}{#if f.cjk && !fontBitmap}<br /><span class="dim">{$t("gp.fonts.cjk")}</span>{/if}</span></label>
               {/each}
+              {#if fontBitmap && fontNamesOf.none.length}<p class="fontrow"><b>{$t("gp.fonts.noCyr")}</b> {fontNamesOf.none.join(", ")}</p>{/if}
+              {#if fontBitmap && fontCounts.unreadable}<p class="warnline">{$t("gp.fonts.unreadable", { names: fontScan.rows.filter((r) => r.verdict === "unreadable").map((r) => `${r.family} (${r.why})`).join(", ") })}</p>{/if}
             {:else}
               {#if fontNamesOf.missing.length}<p class="fontrow"><b>{$t("gp.fonts.someLetters")}</b> {fontNamesOf.missing.join(", ")}</p>{/if}
               {#if fontNamesOf.none.length}<p class="fontrow"><b>{$t("gp.fonts.noCyr")}</b> {fontNamesOf.none.join(", ")}</p>{/if}
@@ -295,13 +311,17 @@
             {#if fontNeedsNode}<p class="warnline">{$t("gp.fonts.needNode")}</p>
             {:else if unityGame}<p class="note">{$t("gp.fonts.unityNote")}</p>
             {:else if !fontReplace}<p class="note">{$t("gp.fonts.godotNote")}</p>
+            {:else if fontBitmap && fontFamilies.length}<p class={fontPick.size ? "note" : "warnline"}>{$t(fontPick.size ? "gp.fonts.drawNote" : "gp.fonts.drawOff")}</p>
             {:else if fontPick.size}<p class="note">{$t("gp.fonts.replaceNote")}</p>
             {:else if fontNoText}<p class="note">{$t("gp.fonts.noText")}</p>
-            {:else if !fontFamilies.length}<p class="okline">{$t("gp.fonts.allOk")}</p>{/if}
-            {#if (fontScan.rows || []).some((r) => r.id)}
+            {:else if !fontFamilies.length && fontCounts.ok}<p class="okline">{$t(fontInline.length ? "gp.fonts.filesOk" : "gp.fonts.allOk")}</p>{/if}
+            {#if fontInline.length}<p class="fontrow"><b>{$t("gp.fonts.inline")}</b> {fontInline.join(", ")}</p><p class="note">{$t("gp.fonts.inlineNote")}</p>{/if}
+            {#if fontScan.unread || fontScan.locked}<p class="warnline">{$t("gp.fonts.inlineUnread", { n: fontScan.unread || 0, m: fontScan.locked || 0 })}</p>{/if}
+            {#if ownFonts.length}<p class="fontrow"><b>{$t("gp.fonts.own")}</b> {ownFonts.map((f) => `${f.path.split("/").pop().replace(/\.[^.]+$/, "")} → ${f.name}`).join(", ")}</p>{/if}
+            {#if [...(fontScan.rows || []), ...(fontScan.inline || [])].some((r) => r.id)}
               <details class="fontview" bind:open={fontViewOpen}>
                 <summary>{$t("gp.fv.open")}</summary>
-                {#if fontViewOpen}<FontsView {appid} {engine} scan={fontScan} pick={fontPick} toggle={togglePath} />{/if}
+                {#if fontViewOpen}<FontsView {appid} {engine} scan={fontScan} pick={fontPick} toggle={togglePath} own={ownFonts} onOwn={(l) => (ownFonts = l)} />{/if}
               </details>
             {:else}<p class="note">{$t("gp.fv.rescanFirst")}</p>{/if}
           {/if}
@@ -309,8 +329,8 @@
       {/if}
       {#if (unreal || godot || described) && slots.length}
         <fieldset class="slots">
-          <legend>{$t(godot || described ? "gp.inst.slotGodot" : "gp.inst.slotUe")}</legend>
-          <p class="sub">{$t(described ? "gp.inst.slotTipDescribed" : godot ? "ed.godotSlotTip" : "ed.installAsTip")}</p>
+          <legend>{$t(godot || (described && (!described.newLanguage || newTaken)) ? "gp.inst.slotGodot" : "gp.inst.slotUe")}</legend>
+          <p class="sub">{newTaken ? $t("gp.inst.slotTipTaken", { slot: slotName(described.newLanguage.code), file: newTaken[0] }) : $t(described?.newLanguage ? "gp.inst.slotTipNew" : described ? "gp.inst.slotTipDescribed" : godot ? "ed.godotSlotTip" : "ed.installAsTip")}</p>
           {#each slots as o}
             <label class="slot"><input type="radio" name="gp-slot" value={o.value} bind:group={slot} on:change={(e) => keepChoices(String(appid), { slot: e.currentTarget.value })} /> <span>{o.label}</span></label>
           {/each}
@@ -353,12 +373,12 @@
       <h3>{$t("gp.inst.after")}</h3>
       <ol class="steps plain">
         <li>{$t("gp.inst.after1")}</li>
-        <li>{$t(unreal || godot || described ? "gp.inst.after2slot" : "gp.inst.after2")}</li>
+        <li>{$t(described && newLang ? "gp.inst.after2new" : unreal || godot || described ? "gp.inst.after2slot" : "gp.inst.after2")}</li>
         <li>{$t("gp.inst.after3")}</li>
       </ol>
       <!-- Steam's file check restores CHANGED files only: it removes a translation written into the game's files (Godot, a
-           described game), not one that only adds files (Unity's mod, Unreal's _P.pak) -->
-      <p class="note">{$t("gp.inst.wrong")}{#if godot || described} {$t("gp.inst.wrongSteam")}{/if}</p>
+           described game's slot), not one that only adds files (Unity's mod, Unreal's _P.pak, a new language) -->
+      <p class="note">{$t("gp.inst.wrong")}{#if godot || (described && !newLang)} {$t("gp.inst.wrongSteam")}{/if}</p>
     </article>
   {/if}
 </div>

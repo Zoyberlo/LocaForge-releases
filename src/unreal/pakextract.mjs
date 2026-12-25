@@ -14,6 +14,7 @@ import { readFooter, readPakFlatLite, readRecordFile, enginePath, aesKey } from 
 import { gamePakRoots } from "./project.mjs";
 import { parseLocres, toEntries } from "./locres.mjs";
 import { findCsc } from "./csc.mjs";
+import { readUtoc } from "./iostore.mjs";
 import { ROOT } from "../root.mjs";
 import { isRussian } from "../translate/russian.mjs";
 
@@ -239,11 +240,14 @@ export function locmetaWithCulture(buf, culture) {
  *  `.locres` came from a fan mod, so its Ukrainian text became "the original". Never Russian, at any step — not even the
  *  user's pick or the native culture (LocaForge never translates from Russian — russian.mjs). */
 // The same .locres in two paks read (a `-patch` pak not named `_P`): one record per path — both went into our pak, two
-// records at one path (inventory 23). A pak named like a patch wins, else the later one; which one the engine mounts
-// first was not measured.
+// records at one path (inventory 23). The game's own numbered patch pak wins, the highest number first (`patchNumber`);
+// then a pak named like a patch, else the later one; which of those the engine mounts first was not measured.
 function onePerPath(hits) {
-  const pick = new Map(), patch = (h) => /patch/i.test(path.basename(h.pakPath));
-  for (const h of hits) { const o = pick.get(h.full); if (!o || patch(h) || !patch(o)) pick.set(h.full, h); }
+  const pick = new Map(), patch = (h) => /patch/i.test(path.basename(h.pakPath)), num = (h) => patchNumber(h.pakPath);
+  for (const h of hits) {
+    const o = pick.get(h.full);
+    if (!o || num(h) > num(o) || (num(h) === num(o) && (patch(h) || !patch(o)))) pick.set(h.full, h);
+  }
   return [...pick.values()];
 }
 
@@ -386,21 +390,27 @@ function extractV11FileFd(fd, encoded, encOff, keyBuf, oodle, methods) {
   // another named codec (LZ4, a UE5 option) is not Oodle: say so, rather than a misleading «Oodle … failed»
   if (name && !/oodle/i.test(name)) throw new Error(`this pak's entries are compressed with ${name}, which LocaForge doesn't read`);
   // Oodle (the common case) — decrypt each block, hand all blocks + a manifest to oodle.exe in one call
-  const oodleDll = oodle();
-  if (!oodleDll) throw new Error("no Oodle DLL (oo2core_*_win64.dll) to decompress this pak");
-  const tmp = os.tmpdir();
-  const inF = path.join(tmp, `_lfv11_in_${process.pid}_${entryOffset}.bin`);
-  const manF = path.join(tmp, `_lfv11_man_${process.pid}_${entryOffset}.txt`);
-  const outF = path.join(tmp, `_lfv11_out_${process.pid}_${entryOffset}.bin`);
-  const chunks = []; const man = []; let cursor = 0, done = 0;
+  const parts = []; let done = 0;
   for (let i = 0; i < blockCount; i++) {
     const clen = blocks[i].end - blocks[i].start;
     let comp = readAtFd(fd, entryOffset + blocks[i].start, enc ? align(clen, 16) : clen);
     if (enc) comp = decrypt(comp, keyBuf).subarray(0, clen);
     const rawLen = Math.min(blockSize, unc - done); done += rawLen;
-    chunks.push(comp); man.push(`${cursor},${clen},${rawLen}`); cursor += clen;
+    parts.push({ comp, size: rawLen });
   }
-  fs.writeFileSync(inF, Buffer.concat(chunks)); fs.writeFileSync(manF, man.join("\n"));
+  return unoodle(oodle, parts);
+}
+
+/** Oodle blocks [{comp, size (raw)}] → their raw bytes one after another, in ONE run of the helper. */
+let unoodleN = 0;
+function unoodle(oodle, parts) {
+  const oodleDll = oodle();
+  if (!oodleDll) throw new Error("no Oodle DLL (oo2core_*_win64.dll) to decompress this pak");
+  const tmp = os.tmpdir(), id = `${process.pid}_${++unoodleN}`;
+  const inF = path.join(tmp, `_lfv11_in_${id}.bin`), manF = path.join(tmp, `_lfv11_man_${id}.txt`), outF = path.join(tmp, `_lfv11_out_${id}.bin`);
+  let cursor = 0;
+  const man = parts.map((p) => { const l = `${cursor},${p.comp.length},${p.size}`; cursor += p.comp.length; return l; });
+  fs.writeFileSync(inF, Buffer.concat(parts.map((p) => p.comp))); fs.writeFileSync(manF, man.join("\n"));
   try { runOodle(["--batch", oodleDll, inF, manF, outF]); return fs.readFileSync(outF); }
   finally { for (const p of [inF, manF, outF]) try { fs.unlinkSync(p); } catch { /* */ } }
 }
@@ -457,7 +467,8 @@ export function extractV11SourceLocres(gameDir, keyHex, { sourceCulture } = {}) 
  * Every file in the game's paks whose path passes `test(full)` ("/Project/Content/…", engine-relative: the pak's mount
  * joined) — classic flat-index v≤9 and v10-12 paks, AES when a pak flags it and a key is given, Zlib inline, Oodle via
  * the helper — read lazily: [{ full, pakPath, mod, read() → Buffer }]. The fonts use it (unreal/fonts.mjs); `.locres`
- * keep their own paths (they also choose the culture). A `_P` pak (ours included) is never read, as everywhere here.
+ * keep their own paths (they also choose the culture). A path in several paks comes once per pak, the game's newest patch
+ * pak first (`gamePaks`); another `_P` pak (a mod's, ours) is never read, as everywhere here.
  */
 export function findPakFiles(gameDir, keyHex, test) {
   const paks = gamePaks(gameDir);
@@ -491,6 +502,63 @@ export function findPakFiles(gameDir, keyHex, test) {
     } catch { /* an unreadable pak */ } finally { fs.closeSync(fd); }
   }
   return out;
+}
+
+/**
+ * The packages in the game's IoStore containers (`.utoc` / `.ucas`, UE 4.27+ — where a game made with them keeps its
+ * assets; its `.pak` holds only loose files) whose path passes `test(full)`: { files: [{ full, container, mod, size,
+ * toc, index }], locked: the containers whose file list can't be read — encrypted, no (right) key }. A package in several
+ * containers comes once, the newest patch's, as `gamePaks` orders them. `readIoFiles` reads them.
+ */
+export function findIoFiles(gameDir, keyHex, test) {
+  const key = aesKey(keyHex), seen = new Set(), out = { files: [], locked: 0 };
+  for (const pakPath of gamePaks(gameDir)) {
+    const container = pakPath.replace(/\.pak$/i, ".utoc");
+    let buf, toc;
+    try { buf = fs.readFileSync(container); } catch { continue; }                 // a pak alone
+    try { toc = readUtoc(buf, key && ((b) => decrypt(b, key))); } catch { out.locked++; continue; }
+    for (const f of toc?.files || []) {
+      const k = f.path.toLowerCase();
+      if (!test(f.path) || seen.has(k)) continue;
+      seen.add(k);
+      out.files.push({ full: f.path, container, mod: MOD_DIR.test(pakPath), size: toc.at(f.index).length, toc, index: f.index });
+    }
+  }
+  return out;
+}
+
+/** The bytes of `findIoFiles` packages, the first `limit` of each: a Buffer, or an Error, per file. All the Oodle blocks
+ *  go through one run of the helper — a scan looks into hundreds of packages. */
+export function readIoFiles(gameDir, keyHex, files, limit = Infinity) {
+  const key = aesKey(keyHex), oodle = oodleGetter(gameDir), fds = new Map(), oo = [];
+  const open = (f, part) => {
+    const p = f.container.replace(/\.utoc$/i, part ? `_s${part}.ucas` : ".ucas");
+    if (!fds.has(p)) fds.set(p, fs.openSync(p, "r"));
+    return fds.get(p);
+  };
+  const read = (f) => {
+    const { offset, length } = f.toc.at(f.index), want = Math.min(length, limit), bs = f.toc.blockSize, first = Math.floor(offset / bs), out = [];
+    if (!want) return { out, skip: 0, want };
+    for (let i = first; i <= Math.floor((offset + want - 1) / bs); i++) {
+      const b = f.toc.block(i), at = BigInt(b.offset), part = Number(at / f.toc.partitionSize), name = b.method ? f.toc.methods[b.method - 1] || "" : "";
+      let comp = readAtFd(open(f, part), Number(at % f.toc.partitionSize), f.toc.encrypted ? align(b.csize, 16) : b.csize);
+      if (f.toc.encrypted) { if (!key) throw new Error("the container is encrypted: it needs the game's key"); comp = decrypt(comp, key); }
+      comp = comp.subarray(0, b.csize);
+      if (!b.method) out.push({ raw: comp.subarray(0, b.usize) });
+      else if (/^zlib$/i.test(name)) out.push({ raw: zlib.inflateSync(comp) });
+      else if (/^gzip$/i.test(name)) out.push({ raw: zlib.gunzipSync(comp) });
+      else if (/oodle/i.test(name)) out.push({ comp, size: b.usize });
+      else throw new Error(`this container is compressed with ${name || "an unnamed codec"}, which LocaForge doesn't read`);
+    }
+    oo.push(...out.filter((x) => x.comp));
+    return { out, skip: offset - first * bs, want };
+  };
+  try {
+    const got = files.map((f) => { try { return read(f); } catch (e) { return e; } });
+    let oodleErr = null;
+    if (oo.length) { try { const raw = unoodle(oodle, oo); let p = 0; for (const x of oo) { x.raw = raw.subarray(p, p + x.size); p += x.size; } } catch (e) { oodleErr = e; } }
+    return got.map((g) => (g instanceof Error ? g : oodleErr && g.out.some((x) => x.comp) ? oodleErr : Buffer.concat(g.out.map((x) => x.raw)).subarray(g.skip, g.skip + g.want)));
+  } finally { for (const fd of fds.values()) fs.closeSync(fd); }
 }
 
 /** How an extraction's culture was chosen, best first — chooseSource's order: the user's pick, English, the native
@@ -530,14 +598,25 @@ export function extractGameLocres(gameDir, keyHex, opts = {}) {
 }
 
 // small helpers
+/** The number of a game's own patch pak: `<base>_<N>_P.pak` as UnrealPak names it, with `<base>.pak` beside it
+ *  (Echoes of Aincrad's `pakchunk0-WindowsClient_0_P.pak`: its Game.locres is the current text, the base pak's is the
+ *  text of the release) → N, else -1 (a base pak, a mod's `_P`, our own). */
+export function patchNumber(pakPath) {
+  const m = path.basename(pakPath).match(/^(.+)_(\d+)_P\.pak$/i);
+  return m && fs.existsSync(path.join(path.dirname(pakPath), `${m[1]}.pak`)) ? Number(m[2]) : -1;
+}
 /** The game's paks: those under its own project folder and `Engine/` (project.mjs gamePakRoots) — not another UE
  *  program shipped beside it (P3R's Artbook / Soundtrack, Rogue Core's BugReportClient: their `Game.locres` and fonts
  *  were read as the game's, and went into its `_P.pak`). No project folder found → every pak under the game folder. */
 export function gamePaks(gameDir) {
   const out = [];
   for (const dir of gamePakRoots(gameDir)) walkPaks(dir, out, dir === gameDir ? 6 : 5);
-  return out;
+  // the game's patch paks first, the newest at the head: the readers that keep a path's FIRST record (the fonts, the
+  // .locmeta copy, the native culture) then keep what the engine loads
+  const num = new Map(out.map((p) => [p, patchNumber(p)]));
+  return out.sort((a, b) => num.get(b) - num.get(a));
 }
-// Any `.pak` (classic `pakchunkN-*` OR a single `<Project>-<Platform>.pak`), skipping `_P` patch paks (incl.
-// our own LocaForge override). Engine/CrashReporter paks are harmless — isGameLoc filters their contents out.
-function walkPaks(dir, out, depth = 6) { if (depth < 0) return; let e; try { e = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; } for (const x of e) { const full = path.join(dir, x.name); if (x.isFile() && /\.pak$/i.test(x.name) && !/_P\.pak$/i.test(x.name)) out.push(full); else if (x.isDirectory()) walkPaks(full, out, depth - 1); } }
+// Any `.pak` (classic `pakchunkN-*` OR a single `<Project>-<Platform>.pak`) and the game's own numbered patch paks
+// (`patchNumber`); every other `_P` pak is skipped — a fan mod's, our own LocaForge override. Engine/CrashReporter paks
+// are harmless — isGameLoc filters their contents out.
+function walkPaks(dir, out, depth = 6) { if (depth < 0) return; let e; try { e = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; } for (const x of e) { const full = path.join(dir, x.name); if (x.isFile() && /\.pak$/i.test(x.name) && (!/_P\.pak$/i.test(x.name) || patchNumber(full) >= 0)) out.push(full); else if (x.isDirectory()) walkPaks(full, out, depth - 1); } }

@@ -11,7 +11,7 @@ let n = 0;
 
 export const isPluginFile = (f) => /\.lfplugin$/i.test(f?.name || "");
 
-function toBase64(buf) {
+export function toBase64(buf) {
   const b = new Uint8Array(buf);
   let s = "";
   for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));

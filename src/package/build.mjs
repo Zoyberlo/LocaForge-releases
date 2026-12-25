@@ -47,6 +47,7 @@ const langUk = (code) => { try { return new Intl.DisplayNames(["uk"], { type: "l
 export function readme(m, { thirdParty = [] } = {}) {
   const t = m.translation, g = m.game;
   const play = t.play === "slot" ? `У налаштуваннях гри виберіть мову «${langUk(t.slot)}» — переклад встановлено замість неї.`
+    : t.play === "language" ? "У налаштуваннях гри виберіть мову «Українська» — вона з'явиться окремим пунктом, а решта мов гри лишаться як були."
     : t.play === "culture" ? "Виберіть у налаштуваннях гри українську мову; якщо її там немає, гра покаже переклад, коли мовою Windows вибрано українську."
       : "Запустіть гру — переклад з'явиться без жодних налаштувань.";
   const machine = t.machine === "unedited" ? "Увага: це машинний переклад, людина його не вичитувала."
@@ -81,10 +82,11 @@ export function readme(m, { thirdParty = [] } = {}) {
     ...(t.warnings || []).includes("antiCheat")
       ? ["У мережевих іграх з античитом BepInEx може заважати входу — грайте офлайн або приберіть переклад."] : [],
     // the game ships its own MonoMod (Haste): our doorstop_config.ini gives BepInEx's libraries first (src/install/unity.mjs)
+    ...(t.warnings || []).includes("bitmapFonts")
+      ? ["У шрифтах гри немає літер Ґ, Є, І, Ї, а цей пакет їх не додає: на їхньому місці в грі будуть пропуски.", ""] : [],
     ...(t.warnings || []).includes("ownMonoMod")
       ? ["Гра має власну бібліотеку MonoMod, тому BepInEx завантажує свої бібліотеки першими: поки переклад встановлено, моди гри зі Steam Workshop можуть не працювати. «Прибрати» повертає все як було."] : [],
-    ...(t.fontsReplaced || []).length
-      ? [`Шрифти гри без українських літер (${[...new Set(t.fontsReplaced.map((f) => f.was))].join(", ")}) замінено вільним шрифтом ${t.fontsReplaced[0].donor} — ліцензія в теці licenses.`] : [],
+    ...fontLines(t.fontsReplaced || []),
     "",
     `Зроблено в LocaForge ${m.tool.replace(/^LocaForge /, "")}.`,
     sep ? `Програма встановлення й плагін LocaForge.Locale — частини LocaForge, вільної програми за ліцензією GNU GPL v3 або новішою (${LICENSE_NAME}).`
@@ -94,11 +96,51 @@ export function readme(m, { thirdParty = [] } = {}) {
   return "\uFEFF" + lines.filter((l, i) => l !== "" || lines[i - 1] !== "").join("\r\n") + "\r\n";
 }
 
+/** The README's lines on the replaced fonts: by the free donor, and by the translator's own files (src/fonts/own.mjs). */
+export function fontLines(fonts) {
+  const names = (list, k) => [...new Set(list.map((f) => f[k]))].join(", "), free = fonts.filter((f) => !f.own), own = fonts.filter((f) => f.own);
+  return [...(free.length ? [`Шрифти гри без українських літер (${names(free, "was")}) замінено вільним шрифтом ${free[0].donor} — ліцензія в теці licenses.`] : []),
+    ...(own.length ? [`Шрифти гри (${names(own, "was")}) замінено шрифтами, які додали автори перекладу: ${names(own, "donor")}.`] : [])];
+}
+
+/** The Doorstop proxy DLLs among a package's files (root-level DLLs beside `doorstop_config.ini`): under Proton a
+ *  player needs WINEDLLOVERRIDES for each, or Wine loads its own and BepInEx never starts. */
+export function proxyDlls(paths) {
+  if (!paths.includes("doorstop_config.ini")) return [];
+  return paths.filter((p) => /^[^/]+\.dll$/i.test(p)).map((p) => p.slice(0, -4).toLowerCase());
+}
+
+/** What a player deletes to take the translation out BY HAND (Linux: no installer there): the mod's own folders
+ *  (`ownDirs`: a language's folder we made), else each file — never a folder the game has files in. [] = it replaces the
+ *  game's own files (a described game's slot): only Steam's file check brings those back. (DEF-284: the first folder of
+ *  every path was named — an Unreal game's whole content folder, a described game's texts.) */
+export function removeByHand(manifest, ownDirs = []) {
+  const { files, checkCreated } = manifest.install;
+  if (checkCreated && manifest.translation.play === "slot") return [];
+  const dirs = [...["BepInEx", "dotnet"], ...ownDirs];
+  return [...new Set(files.map((f) => dirs.find((d) => f.path.startsWith(d + "/")) || f.path))].sort();
+}
+
+/** What a built package tells a publishing page (LBK's form, a Steam guide) — kept in game.json `package.built`. */
+function summaryOf(manifest, thirdParty, ownDirs) {
+  const t = manifest.translation, paths = manifest.install.files.map((f) => f.path);
+  return { play: t.play, slot: t.slot, version: t.version, build: manifest.game.build, lines: t.lines, warnings: t.warnings,
+    fontsReplaced: (t.fontsReplaced || []).length, textures: t.textures || 0, separateLocale: !!t.separateLocale,
+    il2cpp: !!t.separateLocale?.il2cpp, overlay: paths.some((p) => p.startsWith("BepInEx/plugins/XUnity.AutoTranslator/")),
+    // the fonts changed: replaced (Unreal), or the separate locale's letter forms / fallback (forms.tsv) — LBK's «Шрифти»
+    fontsChanged: !!(t.fontsReplaced || []).length || paths.some((p) => /(^|\/)forms\.tsv$/i.test(p)),
+    proxies: proxyDlls(paths), thirdParty, patches: manifest.install.patches.length, files: paths.length,
+    remove: removeByHand(manifest, ownDirs) };
+}
+
 /**
  * Build the package. `o` = { appid, name, analysis, target, slot, version, authors, notes, machine ("none" | "edited"
- * | "unedited"), outDir, lbk, fonts, separateLocale }. `fonts` = the game fonts the Install tab chose to replace (paths, as
+ * | "unedited"), outDir, lbk, fonts, separateLocale, variant?, archive? }. `variant` = the variant's name, added to the
+ * file names (`<Game> — українська 1.0 (<variant>).zip`; ./variants.mjs passes it only when a build has several);
+ * `archive: false` = no installer zip (only the LBK one). `fonts` = the game fonts the Install tab chose to replace (paths, as
  * for the install: Unreal → Noto Sans in our pak). `separateLocale` = the Install tab's separate locale (roadmap U3,
- * Unity): the engine part carries our plugin. Returns { zip, lbkZip, files, size, count, separateLocale? }.
+ * Unity): the engine part carries our plugin. Returns { zip, lbkZip, files, size, count, separateLocale?, summary }
+ * (`zip` null with `archive: false`).
  */
 export async function buildPackage(o, onP) {
   const engine = o.analysis?.engine?.name;
@@ -139,7 +181,8 @@ export async function buildPackage(o, onP) {
       install: { files, patches, groups: part.groups || [], keepIfForeign: part.keepIfForeign || [], fetch: part.fetch || [], ...(part.checkCreated ? { checkCreated: true } : {}),
         ...(part.runtimeOutput?.length ? { runtimeOutput: part.runtimeOutput } : {}) },
     };
-    const base = `${safeName(o.name) || o.appid} — українська ${safeName(manifest.translation.version)}`;
+    if (o.variant) manifest.translation.variant = String(o.variant);
+    const base = `${safeName(o.name) || o.appid} — українська ${safeName(manifest.translation.version)}${o.variant && safeName(o.variant) ? ` (${safeName(o.variant)})` : ""}`;
     // the licences of the third-party runtime among the files (BepInEx, XUnity.AutoTranslator and what they bring)
     const runtime = runtimeNotices(files.map((f) => f.path));
     const thirdParty = runtimeParts(files.map((f) => f.path)).parts.map((p) => p.name);
@@ -148,8 +191,9 @@ export async function buildPackage(o, onP) {
       ...patches.map((p) => ({ name: p.data, data: fs.readFileSync(path.join(stage, ...p.data.split("/"))) })),
     ];
     const notices = [...(part.notices || []), ...runtime];      // licences of what the package carries (a donor font's OFL, the runtime)
-    const zip = path.join(o.outDir, `${base}.zip`);
-    const size = writeZip(zip, [
+    const archive = o.archive !== false || !o.lbk || patches.length;   // never nothing: no LBK zip → the installer's
+    const zip = archive ? path.join(o.outDir, `${base}.zip`) : null;
+    const size = !archive ? 0 : writeZip(zip, [
       { name: SETUP_NAME, data: fs.readFileSync(exe) },
       { name: "README.txt", data: Buffer.from(readme(manifest, { thirdParty }), "utf8") },
       { name: "package.json", data: Buffer.from(JSON.stringify(manifest, null, 2), "utf8") },
@@ -164,6 +208,6 @@ export async function buildPackage(o, onP) {
       writeZip(lbkZip, [...payload.filter((e) => e.name.startsWith("files/")).map((e) => ({ name: e.name.slice(6), data: e.data })), ...notices]);
     }
     return { zip, lbkZip, lbkSkipped: !!(o.lbk && patches.length), files: files.length, size, count: manifest.translation.lines.translated,
-      ...(part.separateLocale ? { separateLocale: part.separateLocale } : {}), manifest };
+      ...(part.separateLocale ? { separateLocale: part.separateLocale } : {}), summary: summaryOf(manifest, thirdParty, part.ownDirs), manifest };
   } finally { fs.rmSync(stage, { recursive: true, force: true }); }
 }

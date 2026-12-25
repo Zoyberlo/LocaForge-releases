@@ -61,6 +61,13 @@ A slot is one of the game's own languages. The translation takes its place; that
 `uninstall`. Pick, with the person, a language they don't need — never the language the text is translated from, and
 never Russian (the command refuses). `locaforge slots <game>` lists the choices.
 
+Some games can take Ukrainian as a language of its own: `slots` then answers `newLanguage` with its code, and `install`
+uses it when no `--slot` is given. It only adds files and replaces no language; the person picks «Українська» in the
+game's language menu.
+
+`locaforge fonts` may answer `adds`: letters `install` puts into the game's bitmap fonts beside the translation. A package
+doesn't have them yet (`warnings: ["bitmapFonts"]` in its answer): tell the person before they give it to players.
+
 ## What LocaForge cannot reach
 
 - **Text in pictures** (logos, signs, buttons drawn as images) and voice. They stay as they are.
@@ -68,7 +75,8 @@ never Russian (the command refuses). `locaforge slots <game>` lists the choices.
 - **Fonts without Ukrainian letters.** The lines are installed, but ї, є, ґ, і may show as boxes or in another font.
   `locaforge fonts <game>` says which fonts lack which of the translation's characters (`--text "…"` checks a text of
   yours); `install --pseudo` shows it in the game before any translating. Unreal: the fonts an install replaces with
-  Noto Sans are `replaced` (choose with `install --font <path>`, none with `--no-fonts`); Unity and Godot: listed only —
+  Noto Sans are `replaced` (choose with `install --font <path>`, none with `--no-fonts`), and the person's own
+  file can stand in for any of them (`ownfont`); Unity and Godot: listed only —
   a missing letter comes from a fallback font (Unity: XUnity's or the separate locale's own letters; Godot: Windows').
   A Unity TextMesh Pro font with a fixed atlas draws only the letters baked into it, even when its font file has more.
   LocaForge's window shows the same on the work page's Game tab, with a sample drawn in each font.

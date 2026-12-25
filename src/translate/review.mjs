@@ -6,6 +6,7 @@ import { HOST, lname } from "./ollama.mjs";
 import { glossaryForText } from "./glossary.mjs";
 import { readJson } from "./llm.mjs";
 import { termPattern, termLong, termRoots, termIn, PLACEHOLDER as QA_PLACEHOLDER } from "../qa/checks.mjs";
+import { isKeyName } from "../qa/keynames.mjs";
 
 const REVIEW_TIMEOUT = Number(process.env.LOCAFORGE_REVIEW_TIMEOUT) || 180000;   // a big model on CPU can be slow per line
 
@@ -70,12 +71,14 @@ export async function ollamaReview(source, target, from, to, model, opts = {}) {
 // a tag starts with a letter, or "/" and one: "5 < 6 and 7 > 3" is no tag (DEF-211)
 // the checks' placeholders ("25%EXP" is no %E — inventory 30), plus angle tags and escapes
 const PLACEHOLDER = new RegExp(`${QA_PLACEHOLDER.source}|<\\/?[A-Za-z][^<>]*>|\\\\[nrt]`, "g");
+/** A key's name left as the game writes it (Shift = Shift): right as it is, nothing for a model to look at. */
+const keptKey = (source, target) => normSpace(source) === normSpace(target) && isKeyName(source);
 /** Fast, reliable checks that need no model: untranslated line + lost placeholders. Returns {issue, code, p?} or null —
  *  `issue` in English (the agent, the logs), `code` + `p` for the editor to word in the interface's language
  *  (`rev.code.<code>`; inventory 7 #14). */
 export function deterministicIssue(source, target, to) {
   const s = String(source || ""), t = String(target || "");
-  if (!t.trim()) return null;
+  if (!t.trim() || keptKey(s, t)) return null;
   if (normSpace(s) === normSpace(t) && /[a-zA-Zа-яА-ЯЇїІіЄєҐґ]/.test(s)) return { issue: "untranslated (same as source)", code: "same" };
   const src = s.match(PLACEHOLDER) || [];
   if (src.length) {
@@ -123,6 +126,7 @@ export async function ollamaReviewMany(items, from, to, model, opts = {}) {
   // so these structural defects are always fully covered regardless of the budget.
   const queue = [];
   for (const it of items) {
+    if (keptKey(it.source, it.target)) { reviewed.push(it.key); continue; }
     const det = deterministicIssue(it.source, it.target, to) || glossaryTermIssue(it.source, it.target, glossary);
     if (det) { issues.push({ key: it.key, ...det }); reviewed.push(it.key); }
     else if (tier === "weak") { reviewed.push(it.key); }   // weak model: structural checks ARE the whole review
@@ -197,6 +201,7 @@ export async function cloudReviewMany(items, from, to, ask, opts = {}) {
   const { onProgress, shouldStop, budgetMs = 0, glossary } = opts;
   const reviewed = [], issues = [], queue = [];
   for (const it of items) {
+    if (keptKey(it.source, it.target)) { reviewed.push(it.key); continue; }
     const det = deterministicIssue(it.source, it.target, to) || glossaryTermIssue(it.source, it.target, glossary);
     if (det) { issues.push({ key: it.key, ...det }); reviewed.push(it.key); }
     else queue.push(it);

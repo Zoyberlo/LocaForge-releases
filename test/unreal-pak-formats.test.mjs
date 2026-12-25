@@ -14,7 +14,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import crypto from "node:crypto";
 import { readFooter, readPakFlat, readPakFlatLite, readRecordFile, extractRecord, enginePath, aesKey } from "../src/unreal/pak.mjs";
-import { extractGameLocres, extractFlatSourceLocres, findPakFiles, gamePaks } from "../src/unreal/pakextract.mjs";
+import { extractGameLocres, extractFlatSourceLocres, findPakFiles, gamePaks, patchNumber, parseLocmeta } from "../src/unreal/pakextract.mjs";
 import { findGameProject, gamePakRoots } from "../src/unreal/project.mjs";
 import { buildUnrealPatch } from "../src/unreal/pakinstall.mjs";
 import { scanUnrealFonts } from "../src/unreal/fonts.mjs";
@@ -216,6 +216,33 @@ test("a chunk mounted at its content folder: its .locres, .locmeta and fonts are
     assert.equal(readPakFlat(p.outputs[0].data).mountPoint, "../../../", "our pak is mounted at the root …");
     assert.deepEqual(ourPakPaths(p), [...fonts, "RGame/Content/Localization/Game/Game.locmeta", "RGame/Content/Localization/Game/uk/Game.locres"].sort(),
       "… so every path in it is the engine's");
+  } finally { done(); }
+});
+
+// ── the game's own patch paks ──
+test("DEF-281: the game's numbered patch paks are read, the newest first; a mod's _P pak and ours are not", () => {
+  const P = "RGame/Content/Paks/", L = "RGame/Content/Localization/Game/";
+  const pak = (text, cultures) => classicPak([{ path: L + "en/Game.locres", data: locres(text) }, { path: L + "Game.locmeta", data: locmeta("ja", cultures) },
+    { path: "RGame/Content/UI/F.ufont", data: Buffer.from("font of " + text.K) }]);
+  const { dir, done } = game({
+    [P + "pakchunk0-Windows.pak"]: pak({ K: "release" }, ["en", "ja"]),
+    [P + "pakchunk0-Windows_0_P.pak"]: pak({ K: "patch 0", New: "added" }, ["en", "ja"]),
+    [P + "pakchunk0-Windows_10_P.pak"]: pak({ K: "patch 10", New: "added", Newer: "added too" }, ["en", "ja", "fr"]),
+    [P + "pakchunk0-Windows_2_P.pak"]: pak({ K: "patch 2" }, ["en", "ja"]),
+    [P + "FanMod_P.pak"]: pak({ K: "a mod" }, ["en"]),
+    [P + "Other_3_P.pak"]: pak({ K: "a numbered mod: no Other.pak beside it" }, ["en"]),
+    [P + "pakchunk99-WindowsClient_LocaForge_P.pak"]: pak({ K: "ours" }, ["en"]),
+  });
+  try {
+    assert.deepEqual(gamePaks(dir).map((p) => path.basename(p)), ["pakchunk0-Windows_10_P.pak", "pakchunk0-Windows_2_P.pak", "pakchunk0-Windows_0_P.pak", "pakchunk0-Windows.pak"]);
+    assert.equal(patchNumber(path.join(dir, P, "Other_3_P.pak")), -1);
+    assert.deepEqual(lines(extractGameLocres(dir, "")), ["patch 10", "added", "added too"]);
+    assert.equal(findPakFiles(dir, "", (f) => /\.ufont$/i.test(f))[0].read().toString(), "font of patch 10");
+    const p = buildUnrealPatch(dir, "", { "NS::Newer": "додано теж" }, { targetCulture: "uk" });
+    assert.equal(p.count, 1, "a line only the patch has is written");
+    assert.deepEqual(p.files.sort(), [L + "Game.locmeta", L + "uk/Game.locres"]);
+    const meta = readPakFlat(p.outputs[0].data).records.find((r) => /locmeta$/.test(r.path));
+    assert.deepEqual(parseLocmeta(extractRecord(p.outputs[0].data, meta)).compiledCultures, ["en", "ja", "fr", "uk"], "the newest patch's language list");
   } finally { done(); }
 });
 

@@ -1,11 +1,13 @@
 ru-hints-uk.tsv.gz — the dictionary hints' word table of the Russianism check (src/qa/ruhints.mjs), made by
-scripts/dev/ru-hints.py on 2026-12-14 from:
+scripts/dev/ru-hints.py on 2026-12-22 from:
 
 - LanguageTool's Ukrainian replace lists, replace.txt and replace_soft.txt
   (languagetool-language-modules/uk/src/main/resources/org/languagetool/rules/uk/, master, 2026-12-14)
   https://github.com/languagetool-org/languagetool — LGPL-2.1-or-later, its text in COPYING-LanguageTool.txt.
-- VESUM, dict_uk v6.8.6's dict_corp_vis.txt.bz2 (SHA-256 e33803783ac138e6f3af2cf0e9428ba146c0ecfda7f5c41fe83ae00c7af24be9)
-  https://github.com/brown-uk/dict_uk — GPL-3.0, as LocaForge itself (LICENSE).
+- VESUM by Andriy Rysin and the dict_uk authors, in their edition for LanguageTool: ukrainian.dict of
+  morfologik-ukrainian-lt-6.8.7.jar (SHA-256 f8f27861e3d3e8c226dd1bc8c17047d934934118eb9f670415858ea42574cd01)
+  https://repo1.maven.org/maven2/ua/net/nlp/morfologik-ukrainian-lt/6.8.7/ (https://github.com/brown-uk/dict_uk) —
+  "Licensed under LGPL 2.1 or above" (the README in the jar), the same text in COPYING-LanguageTool.txt.
 
 Every word form whose every reading the sources frown on (a LanguageTool key's lemma or VESUM's :bad), with the
 lemma's LanguageTool suggestions. The file's own first lines name the sources' digests.

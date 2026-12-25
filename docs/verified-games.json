@@ -35,7 +35,7 @@
     { "name": "Blue Prince", "engine": "Unity", "lines": 8000, "system": "сире сканування", "note": "Таблиць локалізації в гри немає — блоки тексту тут лише здогадка." },
     { "name": "Nine Sols", "engine": "Unity", "lines": 6816, "system": "I2 Localization у data.unity3d", "note": "Гра вже має українську." },
     { "name": "While the Iron's Hot", "engine": "Unity", "lines": 6787, "system": "Dialogue System", "note": "Гра вже має українську." },
-    { "name": "Echoes of Aincrad (демо)", "engine": "Unreal · шифрування", "lines": 6466, "system": ".locres; ключ AES з exe", "note": "" },
+    { "name": "Echoes of Aincrad", "engine": "Unreal · шифрування", "lines": 13379, "system": ".locres у патч-паку; ключ AES з exe", "note": "" },
     { "name": "Valheim", "engine": "Unity", "lines": 4266, "system": "CSV у TextAsset", "note": "Гра вже має українську." },
     { "name": "SANABI", "engine": "Unity", "lines": 3865, "system": "таблиці діалогів і інтерфейсу", "note": "" },
     { "name": "Cuphead", "engine": "Unity", "lines": 3860, "system": "сире сканування й інтерфейс", "note": "" },

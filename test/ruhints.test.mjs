@@ -3,7 +3,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseHints, suggestionWords, hintsIn } from "../src/qa/ruhints.mjs";
-import { hintTable, hintOpts } from "../src/qa/hintdata.mjs";
+import fs from "node:fs";
+import zlib from "node:zlib";
+import { hintTable, hintOpts, HINTS_FILE } from "../src/qa/hintdata.mjs";
+import { WORD_DATA } from "../scripts/notices.mjs";
 import { checkLine, checkProject, ruHintsOf } from "../src/qa/checks.mjs";
 
 const TABLE = parseHints([
@@ -68,4 +71,11 @@ test("the real table: the measured homonyms are out, the plain slips in; read on
   const o = hintOpts("uk", { hints: true }, { add: [], never: ["доставка"] });
   assert.equal(o.on, true);
   assert.ok(o.never.has("доставка"));
+});
+
+test("the real table is made from LGPL data only: dict_uk's other files are CC BY-NC-SA (DEF-276)", () => {
+  const head = zlib.gunzipSync(fs.readFileSync(HINTS_FILE)).toString("utf8").split("\n").filter((l) => l.startsWith("#")).join("\n");
+  assert.match(head, /morfologik-ukrainian-lt/);
+  assert.ok(!/dict_corp/.test(head), "never dict_corp_vis.txt");
+  for (const w of WORD_DATA) { assert.equal(w.license, "LGPL-2.1-or-later", w.name); assert.match(w.texts[0]?.text || "", /GNU LESSER GENERAL PUBLIC LICENSE/, w.name); }
 });

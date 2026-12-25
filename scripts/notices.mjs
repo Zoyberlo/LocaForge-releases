@@ -9,7 +9,7 @@
 //   - font data made from others' fonts (`FONT_DATA`, every build): the separate locale's Ukrainian letters for Team
 //     Cherry's games, baked from Forum and EB Garamond (SIL OFL 1.1) — tools/localeplugin/fonts/;
 //   - word data made from others' dictionaries (`WORD_DATA`, every build): the Russianism check's dictionary hints —
-//     LanguageTool's Ukrainian replace lists (LGPL-2.1+) and VESUM (GPL-3.0) — src/qa/data/.
+//     LanguageTool's Ukrainian replace lists and dict_uk's VESUM for LanguageTool (both LGPL-2.1+) — src/qa/data/.
 // Each licence text is printed once, after the list of what it covers. scripts/build.ps1 (Windows) and
 // scripts/pack-linux.mjs (Linux / macOS, without Node and crates) both write it.
 //
@@ -113,13 +113,13 @@ export const FONT_DATA = [
 ];
 
 /** Word data made from others' dictionaries that every build carries: src/qa/data/ru-hints-uk.tsv.gz (the Russianism
- *  check's dictionary hints, scripts/dev/ru-hints.py). The LGPL's text is the file next to it; VESUM's GPL-3.0 is
- *  LocaForge's own LICENSE. */
+ *  check's dictionary hints, scripts/dev/ru-hints.py). The LGPL's text, for both sources, is the file next to it.
+ *  dict_uk's other data files are CC BY-NC-SA: only its edition for LanguageTool may be used (DEF-276). */
 const WORDS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "qa", "data");
 const wordText = (file) => { try { return [{ file: `src/qa/data/${file}`, text: fs.readFileSync(path.join(WORDS_DIR, file), "utf8") }]; } catch { return []; } };
 export const WORD_DATA = [
   { name: "LanguageTool's Ukrainian replace lists (src/qa/data/ru-hints-uk.tsv.gz — the Russianism check's dictionary hints)", license: "LGPL-2.1-or-later", texts: wordText("COPYING-LanguageTool.txt") },
-  { name: "VESUM, dict_uk 6.8.6 (src/qa/data/ru-hints-uk.tsv.gz — its word forms)", license: "GPL-3.0", texts: [{ file: "LocaForge's own LICENSE", text: "The GNU General Public License, version 3 — the same text as LocaForge's LICENSE." }] },
+  { name: "VESUM by Andriy Rysin and the dict_uk authors, morfologik-ukrainian-lt 6.8.7 (src/qa/data/ru-hints-uk.tsv.gz — its word forms)", license: "LGPL-2.1-or-later", texts: wordText("COPYING-LanguageTool.txt") },
 ];
 
 /** Crates that publish no licence file: a crate of the same project (repository) with the same licence lends its own

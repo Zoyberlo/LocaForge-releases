@@ -18,10 +18,13 @@ export async function fetchInstallStatus({ appid, unreal, godot, described, engi
 }
 export async function fetchInstalled(o) { return (await fetchInstallStatus(o)).installed; }
 
-/** A described game's slot choices: the game's own language codes, over which the translation goes (`languages` = code → ISO). */
+/** Is `code` the language a described game's translation ADDS (its description's `newLanguage`), not one it replaces? */
+export const isNewLanguage = (described, code) => !!code && described?.newLanguage?.code === code;
+/** A described game's slot choices: a language of its own when the game can take one (first), then the game's language
+ *  codes, over which the translation goes (`languages` = code → ISO). */
 export function describedSlotOptions(described, t, langName) {
   return (described?.slots || []).filter((c) => !isRussian(c, described.languages?.[c]))
-    .map((c) => ({ value: c, label: t("ed.slotOver", { c: `${langName(described.languages?.[c] || c)} (${c})` }) }));
+    .map((c) => ({ value: c, label: isNewLanguage(described, c) ? t("ed.slotNew") : t("ed.slotOver", { c: `${langName(described.languages?.[c] || c)} (${c})` }) }));
 }
 
 /** Unreal install-slot choices: a NEW "uk" culture, or overwrite an existing culture slot. */
@@ -57,6 +60,7 @@ export async function runInstall({ appid, analysis, target = "uk", unreal, godot
     return pollJob(`/api/install-progress?appid=${q(appid)}`, (x) => onPct?.(x.percent || 0, x), { signal });
   }
   const resp = await postJson("/api/install-runtime", { appid, analysis, target, ...(godot || described ? { slot } : {}), ...(pseudo ? { pseudo } : {}),
+    ...(described && Array.isArray(fonts) ? { fonts } : {}),          // the bitmap fonts that get letters; not given = the server's own choice
     ...(separateLocale ? { separateLocale: true } : {}) });
   if (resp.needPython || resp.needKey || resp.error) return resp;
   return pollJob(`/api/install-progress?appid=${q(appid)}`, (x) => onPct?.(x.percent || 0, x), { signal });

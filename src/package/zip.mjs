@@ -6,7 +6,7 @@ import zlib from "node:zlib";
 
 const LIMIT = 0xffffffff;
 let table;
-function crc32(buf) {
+export function crc32(buf) {
   if (zlib.crc32) return zlib.crc32(buf) >>> 0;                 // Node ≥ 20.15
   table ||= Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
   let c = 0xffffffff;
@@ -69,8 +69,9 @@ export function zipBuffer(entries, { mtime = new Date() } = {}) {
  *  src/plugins/pack.mjs) are checked against the central directory BEFORE anything is inflated; over one → an Error with
  *  `code: "ZIP_LIMIT"`, `what: "files" | "bytes"`, `n`. A folder entry ("…/") is not a file. A name's "\" is a "/":
  *  Windows PowerShell 5.1's Compress-Archive (.NET Framework) writes its folders so, against the zip spec, and 7-Zip and
- *  Explorer read them as folders — a .lfplugin zipped with it was refused as "a file outside its folder" (DEF-43). */
-export function readZip(file, { maxFiles = Infinity, maxBytes = Infinity } = {}) {
+ *  Explorer read them as folders — a .lfplugin zipped with it was refused as "a file outside its folder" (DEF-43).
+ *  `only(name)` = the entries to read (a game's .jar holds thousands); without it, all. */
+export function readZip(file, { maxFiles = Infinity, maxBytes = Infinity, only = null } = {}) {
   const b = Buffer.isBuffer(file) ? file : fs.readFileSync(file);
   let e = b.length - 22;
   while (e >= 0 && b.readUInt32LE(e) !== 0x06054b50) e--;
@@ -91,7 +92,7 @@ export function readZip(file, { maxFiles = Infinity, maxBytes = Infinity } = {})
   if (files > maxFiles) throw over("files", files, maxFiles);
   const total = list.reduce((s, x) => s + x.usize, 0);
   if (total > maxBytes) throw over("bytes", total, maxBytes);
-  return list.map(({ name, method, crc, csize, usize, off }) => {
+  return (only ? list.filter((x) => only(x.name)) : list).map(({ name, method, crc, csize, usize, off }) => {
     const lstart = off + 30 + b.readUInt16LE(off + 26) + b.readUInt16LE(off + 28);
     const raw = b.subarray(lstart, lstart + csize);
     let data;

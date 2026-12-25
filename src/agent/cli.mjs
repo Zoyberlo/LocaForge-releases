@@ -13,11 +13,11 @@ import { isRussian } from "../translate/russian.mjs";
 import { lookNumber, parseOverrideArg, parseOverrideRef, LOOK_LIMITS } from "../install/look.mjs";
 
 export const COMMANDS = ["games", "analyze", "extract", "status", "lines", "apply", "problems", "glossary", "slots",
-  "install", "uninstall", "package", "look", "overflows", "fonts", "skill", "mcp", "help"];
+  "install", "uninstall", "package", "look", "overflows", "fonts", "ownfont", "skill", "mcp", "help"];
 const BOOL = new Set(["all", "fresh", "pseudo", "overwrite", "lbk", "separate-locale", "help", "no-repeats", "copy-technical", "no-fonts"]);
 // the flags that take a value: any other is refused — a misspelled one (--limt 5) took the next word silently (inventory 31)
 const VALUE = new Set(["after", "agent", "appid", "authors", "block", "chars", "dir", "gender", "group", "kind", "limit", "locale", "name",
-  "note", "notes", "out", "slot", "state", "term", "translation", "type", "variant", "version", "set", "fit", "min", "weight", "override", "remove",
+  "note", "notes", "out", "for", "file", "off", "slot", "state", "term", "translation", "type", "variant", "version", "set", "fit", "min", "weight", "override", "remove",
   "font", "text"]);
 // the flags that may be given more than once: each value kept, in order (`look --override a=0.8 --override b=0.9`)
 const MANY = new Set(["set", "override", "remove", "font", "variant"]);
@@ -59,7 +59,11 @@ const HELP = `locaforge <command> [game] [options]      (game = its Steam appid,
   fonts <game> [--fresh] [--text <t>]
                                the game's own fonts: which Ukrainian letters each lacks, which characters of the
                                translation (or of --text) it can't draw and in how many lines, which ones an install
-                               replaces (replaceable: Unreal) — --fresh = read the game's fonts again
+                               replaces (replaceable: Unreal); inline = fonts inside the game's packages, which no
+                               install replaces — --fresh = read the game's fonts again
+  ownfont <game> [--for <game font> --file <your .ttf|.otf>] [--off <game font>]
+                               the person's own font file in the place of a game font (Unreal): every install and package
+                               takes it until --off; a game font is named by its path (see fonts) or its file's name
   skill install [--agent claude|codex|gemini] [--dir <skills folder>]  ·  skill path
   mcp                          the same commands as an MCP server on stdin / stdout (a chat app starts it)
   mcp config                   how to add that server to Claude Desktop, Claude Code, Cursor or VS Code
@@ -146,12 +150,15 @@ const needPath = (g) => { if (!g.path) throw new CliError(`"${g.name}" has a pro
 const analysisOf = (api, g) => api.get(`/api/analyze?path=${q(needPath(g).path)}&appid=${q(g.appid)}`);
 
 /** Where a translation can go — the same reading of the analysis as the window's (gui/src/lib/gameActions.js): a described
- *  game's own slots, a Godot game's locales that can be overridden, Unreal's new "uk" culture or an existing one — the
+ *  game's new language where it can take one (the default: it replaces none — `newLanguage`) and its own slots, a Godot game's locales that can be overridden, Unreal's new "uk" culture or an existing one — the
  *  detected cultures and the project's (an encrypted game's detection reads none; its extraction with the key does —
  *  DEF-57). */
 async function slotChoices(api, a, g) {
   const ok = (list) => (list || []).filter((c) => !isRussian(c));
-  if (a.described?.slots) return { needed: true, slots: a.described.slots.filter((c) => !isRussian(c, a.described.languages?.[c])) };
+  if (a.described?.slots) {
+    const slots = a.described.slots.filter((c) => !isRussian(c, a.described.languages?.[c])), added = a.described.newLanguage?.code;
+    return slots.includes(added) ? { needed: false, default: added, newLanguage: added, slots } : { needed: true, slots };
+  }
   if (a.godot) return { needed: true, slots: ok((await api.get(`/api/godot-slots?godot=${q(JSON.stringify(a.godot))}`)).slots) };
   if (a.unreal) {
     const project = g?.appid ? await api.get(`/api/progress?appid=${q(g.appid)}&target=uk`).then((p) => p?.locales || [], () => []) : [];
@@ -168,8 +175,9 @@ const installed = async (api, g, a) => {
 const wantsSeparate = (args) => !!(args["separate-locale"] || args.separateLocale);
 // the game fonts an install / package replaces: --font <path>… (as the fonts scan lists them), none with --no-fonts, else
 // the scan's own choice (its `defaults`, as the Install tab ticks them) — undefined when there is no scan: nothing replaced
+const noFonts = (args) => !!(args["no-fonts"] || args.noFonts);           // none at all: not the person's own files either
 async function fontChoice(api, g, a, args) {
-  if (args["no-fonts"] || args.noFonts) return [];
+  if (noFonts(args)) return [];
   const want = (Array.isArray(args.font) ? args.font : args.font != null ? [args.font] : []).map(String).filter(Boolean);
   const engine = a?.engine?.name || "";
   let readErr = null;
@@ -193,7 +201,7 @@ async function fontsScan(api, g, a, args) {
   if (!c.supported) return { supported: false };
   const p = await api.get(`/api/progress?appid=${q(g.appid)}&target=${q(args.locale)}`).catch(() => null);
   const build = p?.buildid || null;
-  if (c.fonts && !args.fresh && (c.fonts.buildid || null) === build) return { fonts: c.fonts };
+  if (c.fonts && !c.fonts.old && !args.fresh && (c.fonts.buildid || null) === build) return { fonts: c.fonts };
   const progress = `/api/fonts-progress?appid=${q(g.appid)}`;
   let job;
   if (await joinable(api, progress, args)) job = await api.job(progress, wait(args));
@@ -416,7 +424,7 @@ const commands = {
     if (await joinable(api, progress, args)) job = await api.job(progress, wait(args));
     else {
       const r = await api.post("/api/install-runtime", { appid: g.appid, analysis: a, target: locale, ...(slot ? { slot } : {}), ...(args.pseudo ? { pseudo: true } : {}),
-        ...(sep ? { separateLocale: true } : {}), ...(fonts ? { fonts } : {}) });
+        ...(sep ? { separateLocale: true } : {}), ...(fonts ? { fonts } : {}), ...(noFonts(args) ? { noOwnFonts: true } : {}) });
       if (r.needPython) throw human("Unity games need Python: open LocaForge once and accept its Python install", { needPython: true });
       if (r.needKey) throw human("the game's archives are encrypted: extract the game first (locaforge extract)", { needKey: true });
       job = r.installing ? await api.job(progress, wait(args)) : { result: r };
@@ -443,10 +451,11 @@ const commands = {
     if (!(await joinable(api, progress, args))) {
       await api.post("/api/package", { appid: g.appid, name: g.name, analysis: a, target: locale, ...(slot ? { slot } : {}), outDir, machine,
         version: args.version || p.package?.version || "1.0", authors: args.authors ?? p.package?.authors ?? "", notes: args.notes ?? p.package?.notes ?? "", lbk: !!args.lbk,
-        ...(wantsSeparate(args) ? { separateLocale: true } : {}), ...(fonts ? { fonts } : {}) });
+        ...(wantsSeparate(args) ? { separateLocale: true } : {}), ...(fonts ? { fonts } : {}), ...(noFonts(args) ? { noOwnFonts: true } : {}) });
     }
     const job = await api.job(progress, wait(args));
-    return { ...brief(g), machine, ...(fonts?.length ? { fonts } : {}), ...job.result };
+    // a described game's bitmap fonts get their letters in the install only: a package says it lacks them (`warnings`)
+    return { ...brief(g), machine, ...(fonts?.length && !a.described ? { fonts } : {}), ...job.result };
   },
   // the look in the game (src/install/look.mjs): shown, or changed — saved in the project and, when the game has
   // LocaForge's install with the separate locale, written into it at once (the plugin reads it again while the game runs)
@@ -484,18 +493,54 @@ const commands = {
     if (scan.supported === false) return { ...brief(g), engine, supported: false };
     const r = await api.get(`/api/fonts/letters?appid=${q(g.appid)}&engine=${q(engine)}&locale=${q(locale)}${text != null ? `&text=${q(text)}` : ""}`);
     const defaults = new Set((scan.fonts?.defaults || []).map((p) => p.toLowerCase()));
-    const rows = new Map((scan.fonts?.rows || []).map((x) => [x.path, x]));
-    const fonts = (r.fonts || []).map((f) => {
+    const rows = new Map([...(scan.fonts?.rows || []), ...(scan.fonts?.inline || [])].map((x) => [x.path, x]));
+    const shown = (f) => {
       const row = rows.get(f.path) || {};
       return { path: f.path, family: f.family, ...(f.style ? { style: f.style } : {}), ...(row.weight ? { weight: row.weight } : {}), verdict: f.verdict,
         ...(row.missingUk?.length ? { missingUk: row.missingUk.join("") } : {}),
         ...(row.apostrophe ? { apostrophe: row.apostrophe.right ? "’" : row.apostrophe.modifier ? "ʼ" : "none" } : {}),
-        ...(r.replace ? { replaced: defaults.has(f.path.toLowerCase()) } : {}),
+        ...(row.bitmap ? { adds: (row.added || []).join("") } : r.replace && !row.inline ? { replaced: defaults.has(f.path.toLowerCase()) } : {}),
         lacks: f.lacks == null ? null : f.lacks.map((x) => x.ch).join(""),
         ...(f.lacks?.length ? { lacking: f.lacks.slice(0, 12).map((x) => `${x.ch} ${x.lines}`), lines: f.lines } : {}) };
-    });
+    };
+    const fonts = (r.fonts || []).map(shown), inline = (r.inline || []).map(shown), { unread = 0, locked = 0 } = scan.fonts || {};
     return { ...brief(g), engine, locale, replaceable: !!r.replace, scanned: scan.fresh ? "now" : "before",
-      checked: text != null ? "text" : "translation", chars: r.chars, ...(text == null ? { translated: r.lines } : {}), fonts };
+      checked: text != null ? "text" : "translation", chars: r.chars, ...(text == null ? { translated: r.lines } : {}), fonts,
+      // inside the game's own packages (Unreal, DEF-282): shown, never replaced; `unread` packages / `locked` archives weren't checked
+      ...(inline.length ? { inline } : {}), ...(unread ? { unread } : {}), ...(locked ? { locked } : {}),
+      // the person's own files standing for game fonts (`ownfont`): what the next install / package puts there
+      ...(r.own?.length ? { own: (await api.get(`/api/fonts/own?appid=${q(g.appid)}`)).fonts.map((f) => ownRow(f, r.own)) } : {}) };
+  },
+  // the person's own font file in the place of a game font (src/fonts/own.mjs): shown, put in, taken off
+  async ownfont(api, args) {
+    const g = await findGame(api, args._[1], args), a = await analysisOf(api, g), engine = a?.engine?.name || "";
+    if (args.off != null && (args.for != null || args.file != null)) throw usage("ownfont: --for with --file, or --off — not both");
+    if ((args.for == null) !== (args.file == null)) throw usage("ownfont <game> --for <game font> --file <your .ttf or .otf>");
+    const list = async (own) => {
+      const l = await api.get(`/api/fonts/letters?appid=${q(g.appid)}&engine=${q(engine)}&locale=${q(args.locale)}`).catch(() => null);
+      return own.map((f) => ownRow(f, l?.own));
+    };
+    const now = (await api.get(`/api/fonts/own?appid=${q(g.appid)}`)).fonts;
+    if (args.for == null && args.off == null) return { ...brief(g), engine, own: await list(now) };
+    const pick = (rows, name) => {                                     // a game font by its path, else its file's name when only one has it
+      const n = String(name).toLowerCase(), base = (p) => p.split("/").pop().toLowerCase();
+      const hit = rows.filter((r) => r.path.toLowerCase() === n), some = hit.length ? hit : rows.filter((r) => base(r.path) === n || base(r.path).replace(/\.[^.]+$/, "") === n);
+      if (some.length !== 1) throw usage(some.length ? `several game fonts are called ${name}: give the path` : `not a font of this game: ${name}`, { fonts: (some.length ? some : rows).map((r) => r.path) });
+      return some[0].path;
+    };
+    if (args.off != null) {
+      if (!now.length) throw new CliError("no own font is set in this game");
+      const from = pick(now, args.off), r = await api.post("/api/fonts/own", { appid: g.appid, engine, path: from, remove: true });
+      return { ...brief(g), off: from, own: await list(r.fonts), next: "install again: the game has the old font until then" };
+    }
+    const file = path.resolve(String(args.file));
+    let bytes;
+    try { bytes = fs.readFileSync(file); } catch { throw usage(`no such file: ${file}`); }
+    const scan = await fontsScan(api, g, a, args);
+    if (scan.supported === false || scan.fonts?.replace === false) throw usage("this game's fonts are not replaced by LocaForge (only listed)");
+    const at = pick(scan.fonts?.rows || [], args.for);
+    const r = await api.post("/api/fonts/own", { appid: g.appid, engine, path: at, name: path.basename(file), data: bytes.toString("base64") });
+    return { ...brief(g), for: at, own: await list(r.fonts), next: "install again: the game has the old font until then" };
   },
   async skill(_api, args) {
     const op = args._[1];
@@ -551,6 +596,12 @@ export async function callCommand(api, args) {
   return fn(api, args);
 }
 /** Does this command need the core (a connection)? */
+/** An own font as the command shows it; `letters` = the letters route's `own` (the translation's characters it lacks). */
+function ownRow(f, letters) {
+  const l = (letters || []).find((x) => x.path === f.path);
+  return { for: f.path, file: f.name, family: f.family, ...(f.style ? { style: f.style } : {}), weight: f.weight, ...(f.missingUk.length ? { missingUk: f.missingUk.join("") } : {}),
+    lacks: l?.lacks ? l.lacks.map((x) => x.ch).join("") : null, ...(l?.lacks?.length ? { lines: l.lines } : {}) };
+}
 export const needsCore = (name) => !!commands[name] && !commands[name].offline;
 
 /** A refusal as it is answered → { code: 1 failed · 2 asked wrongly · 3 a person must act first, body: { error, … } }. */

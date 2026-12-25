@@ -50,7 +50,7 @@
   import { notRussian } from "@core/translate/russian.mjs";
   import { BLOCKS, classify, containerOf, effectiveRules, patternOf } from "@core/translate/blocks.mjs";
   import { isElementId } from "@core/translate/keys.mjs";
-  import { MARKUP, markupParts, marksTally } from "@core/translate/mask.mjs";
+  import { markupParts, markupRe, marksTally } from "@core/translate/mask.mjs";
   import { formsIn } from "@core/qa/plural.mjs";
   import { swapRussianism } from "@core/qa/russianisms.mjs";
   import { parseHints, suggestionWords } from "@core/qa/ruhints.mjs";
@@ -1381,23 +1381,29 @@
     return null;
   }
   function prevId(fromId) { const at = rows.findIndex((r) => r.id === fromId); return at > 0 ? rows[at - 1].id : null; }
-  const marksOf = (s) => [...new Set(String(s ?? "").match(MARKUP) || [])];   // the source's tags / placeholders, in order
+  const marksOf = (s) => [...new Set(String(s ?? "").match(markupRe(qaPolicy?.markup)) || [])];   // the source's tags / placeholders, in order
   // The game's markup on screen (the author's call, 2026-10-11 — "A": shown, never a rich editor): the source's marks as
   // chips (`srcParts`, memoized — the rows re-render often), the field tinted under its own (lib/spellmark.js `tags`), the
   // selected line's marks as buttons that put one at the caret (`insertMark`, also Alt+1–9) — dashed while the translation
   // has it fewer times than the source (`marksTally`; `selDraft` = the selected field's text as it is typed).
+  // The game's own marks (`qaPolicy.markup`, a description's) come with its rules, after the first rows are drawn: the
+  // function is made anew then, so the rows draw again.
   const partsMemo = new Map();
-  function srcParts(s) {
-    let p = partsMemo.get(s);
-    if (!p) { if (partsMemo.size > 20000) partsMemo.clear(); p = markupParts(s); partsMemo.set(s, p); }
-    return p;
+  let srcParts = partsWith(null);
+  $: srcParts = partsWith(qaPolicy?.markup || null);
+  function partsWith(markup) {
+    partsMemo.clear();
+    return (s) => {
+      let p = partsMemo.get(s);
+      if (!p) { if (partsMemo.size > 20000) partsMemo.clear(); p = markupParts(s, markup); partsMemo.set(s, p); }
+      return p;
+    };
   }
   // Phase 4 of the editor rework — a reading VIEW of the translation's markup (B11 holds: editing stays the plain field).
   // A row not being edited shows its translation with the tags as chips, like the source; selecting the row brings the
   // field back. Off by default (`lf.markupView`, the ⋯ menu): the author decides whether it stays.
   let markupView = getPref("lf.markupView", "0") === "1";
   $: setPref("lf.markupView", markupView ? "1" : "0");
-  const hasMk = (s) => !!s && srcParts(s).some((p) => p.mk);
   async function editRow(id) {
     selId = id; panel = "row";
     await tick();
@@ -2424,7 +2430,7 @@
                     <button class="sbtn btn-sm" on:click={() => setSkip(e, false)}>{$t(e.optional ? "ed.optFill" : "ed.unskip")}</button>
                   </div>
                 {:else}
-                  {#if markupView && r.id !== selNow && hasMk(e.target)}
+                  {#if markupView && r.id !== selNow && e.target && srcParts(e.target).some((p) => p.mk)}
                   <!-- phase 4, a VIEW (B11 holds: editing is the plain field): a row not being edited reads its translation
                        with the game's markup as chips, like the source; a click or focus selects it, and the field comes back -->
                   <div class="tview" class:warnbox={st === "attention"} role="button" tabindex="0"
@@ -2436,7 +2442,7 @@
                     <!-- a line left blank on purpose: an empty field that says so (dashed, its own placeholder); typing a
                          text replaces the mark, Clear (the Line tab) takes it back to untranslated -->
                     <textarea class="tgt" class:warnbox={st === "attention"} class:unsavedbox={!!unsavedNow[r.id]} class:blankbox={e.blank && !e.target && !unsavedNow[r.id]} rows="1" data-id={domId(r.id)} use:autogrow value={unsavedNow[r.id]?.value ?? e.target ?? ""}
-                      spellcheck={spellActive ? "false" : undefined} use:spellmark={{ text: live[r.id] ?? e.target ?? "", errs: spellShown[r.id], tags: true,
+                      spellcheck={spellActive ? "false" : undefined} use:spellmark={{ text: live[r.id] ?? e.target ?? "", errs: spellShown[r.id], tags: true, markup: qaPolicy?.markup,
                         find: finder.re && (qScope === "all" || qScope === "target") ? { re: finder.re, cur: fc?.field === "target" ? fc.s : -1 } : null }}
                       placeholder={e.blank && !e.target ? $t("ed.blankField") : $t("ed.placeholder")} on:focus={() => onFieldFocus(r.id)} on:blur={() => onFieldBlur(e, r.id)} on:keydown={(ev) => onKey(ev, e, r.id)}
                       on:input={(ev) => { onTyping(ev, e); if (r.id === selNow) selDraft = ev.currentTarget.value; }} on:contextmenu={(ev) => onFieldMenu(ev, e)}
@@ -2447,7 +2453,7 @@
                          a click puts it at the field's caret (mousedown keeps the field focused) -->
                     <div class="mkrow">
                       <span class="mklbl">{$t("mk.title")}</span>
-                      {#each marksTally(e.source, selDraft ?? e.target ?? "") as m, n (m.m)}
+                      {#each marksTally(e.source, selDraft ?? e.target ?? "", qaPolicy?.markup) as m, n (m.m)}
                         <button class="mkchip" class:miss={m.have < m.n} on:mousedown|preventDefault on:click={() => insertMark(e, m.m)}
                           data-tip={$t(m.have < m.n ? "mk.miss" : "mk.have") + (n < 9 ? ` · Alt+${n + 1}` : "")}
                           aria-label={`${$t(m.have < m.n ? "mk.miss" : "mk.have")}: ${m.m}`}>

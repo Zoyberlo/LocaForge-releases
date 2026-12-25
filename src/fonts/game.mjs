@@ -10,6 +10,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { ROOT } from "../root.mjs";
 import { fontCoverage, missingChars } from "./sfnt.mjs";
+import { parseFnt } from "./bmfont.mjs";
 
 export const FONT_ID = /^[0-9a-f]{16}$/;
 const safe = (appid) => String(appid ?? "").replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "_") || "_";
@@ -32,6 +33,13 @@ export function fontFile(appid, id) {
   if (!FONT_ID.test(String(id || ""))) return null;
   const f = path.join(gameFontsDir(appid), id + ".font");
   return fs.existsSync(f) ? f : null;
+}
+
+/** The characters of `text` a kept font lacks: a font file's (sfnt.mjs), or a bitmap font's `.fnt` (bmfont.mjs). */
+function lacking(bytes, text) {
+  if (bytes.toString("latin1", 0, 5) !== "info ") return missingChars(bytes, text);
+  const { chars } = parseFnt(bytes.toString("utf8"));
+  return [...new Set(text)].filter((ch) => !chars.has(ch.codePointAt(0)));
 }
 
 const verdictOf = (c) => (!c.missingUk.length ? "ok" : c.cyrillic ? "missing" : "none");
@@ -58,17 +66,18 @@ export async function scanUnityFonts(appid, dataDir, { onP, run } = {}) {
 /** Which characters of the translation each kept font lacks (the Fonts tab and `locaforge fonts`): `rows` = a scan's
  *  rows, `texts` = the translation's lines. → { chars (the distinct characters the texts use, no spaces), lines,
  *  fonts: [{ path, family, style, verdict, id?, lacks: [{ ch, lines }] (most-used first), lines (the lines with one) }] }.
- *  A row without a kept file (a scan from before, an unreadable font) answers `lacks: null` — not checked, not "none". */
-export function fontLetters(appid, rows, texts) {
+ *  A row without a kept file (a scan from before, an unreadable font) answers `lacks: null` — not checked, not "none".
+ *  `fileOf(row)` = where a row's file is, for fonts kept elsewhere (the person's own, ./own.mjs). */
+export function fontLetters(appid, rows, texts, fileOf = (r) => (r.id ? fontFile(appid, r.id) : null)) {
   const list = (texts || []).map((t) => String(t || "")).filter(Boolean);
   const all = [...new Set(list.join(""))].filter((ch) => !/[\s\p{Cc}\p{Cf}]/u.test(ch)).join("");
   const fonts = (rows || []).map((r) => {
     const base = { path: r.path, family: r.family || "", style: r.style || "", verdict: r.verdict, ...(r.id ? { id: r.id } : {}) };
-    const f = r.id ? fontFile(appid, r.id) : null;
+    const f = fileOf(r);
     let bytes = null;
     try { bytes = f ? fs.readFileSync(f) : null; } catch { /* gone */ }
     if (!bytes) return { ...base, lacks: null };
-    const miss = new Set(missingChars(bytes, all));
+    const miss = new Set(lacking(bytes, all));
     if (!miss.size) return { ...base, lacks: [], lines: 0 };
     const count = new Map([...miss].map((ch) => [ch, 0]));
     let lines = 0;

@@ -53,7 +53,7 @@ export function ioStoreTemplate(paksDir) {
  * <T>.locres`), the game's `<T>.locmeta` with `culture` added to its compiled cultures (`locmetaWithCulture`) — the
  * list UE offers as the game's languages and checks a requested culture against when the file has one (v1+). Nothing
  * for a target whose list names the culture already (a slot), has no list (v0: the engine scans the folders, and finds
- * our pak's) or has no `.locmeta`. Read from the game's own paks — not a mod's, not a `_P` patch pak (as the `.locres`).
+ * our pak's) or has no `.locmeta`. Read from the game's own paks, its newest patch pak first — not a mod's (as the `.locres`).
  * → [{ path, data }] at the game's own paths, so our `_P.pak` overrides them and taking the pak out restores the list.
  */
 export function locmetaFiles(gameDir, keyHex, locresPaths, culture) {

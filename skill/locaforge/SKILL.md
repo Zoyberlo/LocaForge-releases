@@ -42,22 +42,31 @@ Read `references/ukrainian.md` before you translate a single line. Details and d
 1. **Find the game:** `locaforge games <part of the name>` → `locaforge analyze <game>`. If the game already has
    Ukrainian (`localization.ukrainianPresent`, or `knownLoc`), say so and stop unless the person wants their own.
 2. **Read its text:** `locaforge extract <game>` (once; `--fresh` after a game update).
-3. **Agree the names and terms first:** `locaforge glossary <game>`; propose characters (with gender), places and key
+3. **Ask about the languages, before any name or line:** which language is the game's **original** (the one its
+   developers wrote it in), and which one to **translate from**. They are often not the same: a French studio's game is
+   usually translated from its English. Say what you think and why, offer the usual answer (English is the main text,
+   the original gives context for doubts, the other official languages show how long a text may be), and wait for the
+   person's choice. Never Russian for any of them. How to find the original and what each language decides: `references/workflow.md`, section 3.
+4. **Agree the names and terms first:** `locaforge glossary <game>`; propose characters (with gender), places and key
    terms to the person, then `locaforge glossary <game> add --term … --translation … --type character --gender female`
    (on a term that is there, only what you give changes).
-4. **Translate batch by batch,** the interface first:
+5. **Translate batch by batch,** the interface first:
    `locaforge lines <game> --block ui` → translate every line → `locaforge apply <game> answer.json --agent <your name>`
    → fix what came back → the next batch, until `lines` is empty. Then the other blocks (`dialogue`, `items`, `quests`,
    `tutorial`, `names`, `other`) or simply `locaforge lines <game>`. A line's neighbours are its context (a verse, a
    dialogue, a title over its name): `lines` gives them in the game's order — or, for a group the game stores
    scrambled, in key order (numbers as numbers, a name with its parts); `status` says which (`order`).
-5. **Check:** `locaforge problems <game>` and fix; `locaforge status <game>`.
-6. **Into the game (the person agreed):** `locaforge slots <game>`, then `locaforge install <game> --slot <code>`.
+6. **Check:** `locaforge problems <game>` and fix; `locaforge status <game>`.
+7. **Into the game (the person agreed):** `locaforge slots <game>`, then `locaforge install <game> --slot <code>`.
    Offer `--pseudo` first when the person wants to see whether the game's fonts show ї, є, ґ, і and whether lines fit.
    **The game's fonts:** `locaforge fonts <game>` lists them — the Ukrainian letters each lacks, the characters of
    YOUR translation it can't draw (`lacking`: "ґ 12" = 12 lines use ґ) and, where LocaForge replaces fonts
    (`replaceable`: Unreal), which ones an install replaces with Noto Sans (`replaced`). Tell the person what a font
-   lacks; `install --font <path>` (repeatable) chooses other fonts to replace, `--no-fonts` none. Don't drop a letter
+   lacks; `install --font <path>` (repeatable) chooses other fonts to replace, `--no-fonts` none.
+   `inline` = fonts inside the game's packages: LocaForge can't replace those, so tell the person which text may lack letters.
+   **The person's own font file** (Unreal, only a file they named): `locaforge ownfont <game> --for <game font> --file <their .ttf
+   or .otf>`; every install and package takes it until `--off <game font>`. A package gives it to other players: ask whether its
+   licence allows that. Don't drop a letter
    or a sign from the text to suit a font unless the person agrees (a rare ♥ or ♫ may be fine to keep as it is).
    A Unity game whose `slots` answer says `separateLocale.eligible` can get «Українська» as its own menu item
    (`--separate-locale`; for `package`, `separateLocale.package.eligible`) — only if the person chooses it; it is new, checked in three games so far
@@ -70,7 +79,7 @@ Read `references/ukrainian.md` before you translate a single line. Details and d
    `fix`; set the ones they agree to with `locaforge look <game> --override "<fix>"` — the installed game takes it at
    once, even while it runs. Never ask for code or a plugin change to make a text fit. `--set scale=0.9` makes every
    text smaller; `--fit off` stops the automatic shrinking (`references/engines.md`).
-7. **For other players (the person asked):** `locaforge package <game> --out <folder>`.
+8. **For other players (the person asked):** `locaforge package <game> --out <folder>`.
 
 ## A batch, and your answer
 
@@ -108,6 +117,11 @@ Answer with a JSON array, one object per line of the batch, saved to a file (or 
   `[icon]`, `\n`. Never translate, reorder inside, or drop one. Their position follows the Ukrainian sentence. A story's
   pauses `[.]` `[..]` and `[$ …]` commands are marks too; in `[:Oh shi]` (text typed, then erased) only `[:` and `]` are
   marks — translate the words between them.
+  **Two exceptions, for games whose `policy` names them** (most have neither): `policy.formMarks` = an argument the game gives every
+  text (`{Gender}`, the hero's): add it where a form depends on it, always with its forms — «Ти
+  {Gender}|gender(прийшов,прийшла)» (masculine first; no comma or bracket inside a form). `policy.wordMarks` lists how the marks begin that stand for a
+  word the game always puts in the same form (`{Rep_PartnerName_ASN}` → «Асуна»). Where the sentence needs another case,
+  write the word itself, declined, instead of the mark («запитай Асуну»); where the nominative fits, keep the mark.
 - **Use the glossary's translation of a term,** in the grammatical case the sentence needs («у Середмісті»); a
   character's `gender` decides the verb forms.
 - **Stay within `max`.** Shorten the wording rather than the meaning.
@@ -145,7 +159,7 @@ every line on its own and nothing else filled — for a text that needs two tran
 
 | `rejected[].reason` | What to do |
 |---|---|
-| `markup` | You lost (`lost`) or added (`added`) a mark. Put the marks back exactly, apply that line again (a `blank` line that has marks: translate it) |
+| `markup` | You lost (`lost`) or added (`added`) a mark. Put the marks back exactly, apply that line again (a `blank` line that has marks: translate it). A mark the person dismissed in this line isn't asked for |
 | `russian-letters` | The line has ы, э, ъ or ё. Rewrite it in Ukrainian |
 | `stale` | The game's text changed or the id is wrong. Ask for the lines again (`lines`) |
 | `protected` | A person's or a proofread line (`state`; also a stale one a person wrote). Leave it, unless the person told you to overwrite. Your own Machine lines are never protected, stale or not |

@@ -65,7 +65,7 @@ export function spellmark(node, params) {
     const sig = `${p?.tags ? 1 : 0}\u0001${finds.map((x) => `${x.s}-${x.e}${x.s === cur ? "*" : ""}`).join(",")}\u0001${t}`;
     if (last && last.sig === sig && last.errs === errs) return;
     last = { sig, errs };
-    const marks = p?.tags ? markupSpans(t) : NONE;
+    const marks = p?.tags ? markupSpans(t, p.markup) : NONE;
     if (!errs.length && !marks.length && !finds.length) { remove(); return; }
     if (!layer) {
       layer = document.createElement("div");

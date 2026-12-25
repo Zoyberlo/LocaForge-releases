@@ -171,17 +171,22 @@ test("package notices: a project's own licence file wins; the notice files say w
     fs.copyFileSync(path.join(LICENSES_DIR, "LGPL-2.1.txt"), path.join(dir, "LGPL-2.1.txt"));
     fs.writeFileSync(path.join(dir, "XUnity.AutoTranslator.txt"), "MIT License\n\nCopyright (c) 2018 the real holder\n");
     const il2cpp = ["BepInEx/core/BepInEx.Core.dll", "BepInEx/core/BepInEx.Unity.IL2CPP.dll", "BepInEx/core/Il2CppInterop.Runtime.dll",
-      "BepInEx/core/XUnity.Common.dll", ...Array.from({ length: 8 }, (_, i) => `dotnet/System.Part${i}.dll`)];
+      "BepInEx/core/XUnity.Common.dll", ...Array.from({ length: 8 }, (_, i) => `BepInEx/core/Cpp2IL.Part${i}.dll`),
+      ...Array.from({ length: 12 }, (_, i) => `dotnet/System.Part${i}.dll`), "dotnet/ThirdPartyNotices.txt"];
     const n = runtimeNotices(il2cpp, { licensesDir: dir });
-    assert.deepEqual(n.map((x) => x.name), ["licenses/BepInEx — LGPL-2.1.txt", "licenses/XUnity.AutoTranslator — MIT.txt", "licenses/Other files.txt"]);
+    assert.deepEqual(n.map((x) => x.name), ["licenses/BepInEx — LGPL-2.1.txt", "licenses/XUnity.AutoTranslator — MIT.txt", "licenses/Microsoft .NET Runtime — MIT.txt", "licenses/Other files.txt"]);
     const xu = n[1].data.toString("utf8");
     assert.match(xu, /^XUnity\.AutoTranslator — MIT\r\nThe package carries: BepInEx\/core\/XUnity\.Common\.dll\r\nSource code: https:\/\/github\.com\/bbepis\/XUnity\.AutoTranslator\r\n/);
     assert.match(xu, /Copyright \(c\) 2018 the real holder\r\n/, "the project's own file, CRLF for Notepad");
     assert.doesNotMatch(xu, /standard MIT text/);
-    const other = n[2].data.toString("utf8");
-    assert.match(other, /BepInEx\/core\/Il2CppInterop\.Runtime\.dll/);
-    assert.match(other, /dotnet\/ — 8 DLLs/);
-    assert.doesNotMatch(other, /System\.Part0/);
+    // dotnet/ (BepInEx 6's .NET runtime, swapped for Microsoft's 6.0.36 by install_runtime.py) is .NET's, MIT; its
+    // ~190 files are counted by folder, not listed
+    const net = n[2].data.toString("utf8");
+    assert.match(net, /^Microsoft \.NET Runtime — MIT\r\nThe package carries: dotnet\/ \(13 files\)\r\nSource code: https:\/\/github\.com\/dotnet\/runtime\r\n/);
+    assert.match(net, /Copyright \(c\) \.NET Foundation and Contributors\r\n/);
+    const other = n[3].data.toString("utf8");
+    assert.match(other, /BepInEx\/core\/ — 9 DLLs/, "Il2CppInterop + Cpp2IL: a big unknown folder is one line");
+    assert.doesNotMatch(other, /dotnet|Cpp2IL\.Part0/);
     assert.deepEqual(runtimeNotices(["patch/en.translation", "RGame/Content/Paks/x_P.pak"]), [], "a Godot / Unreal package carries no runtime");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

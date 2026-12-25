@@ -67,7 +67,7 @@ const SEPARATE = "Unity: the game's own language menu gets «Українськ�
 
 // install / package: which of the game's fonts are replaced (only where LocaForge replaces fonts — the fonts tool's `replaceable`)
 const FONT_ARGS = { font: { type: "array", items: { type: "string" }, description: "The game fonts to replace (paths as the fonts tool lists them) instead of the scan's own choice" },
-  noFonts: { type: "boolean", description: "Replace none of the game's fonts" } };
+  noFonts: { type: "boolean", description: "Replace none of the game's fonts, the person's own files (ownfont) included" } };
 export const TOOLS = [
   { name: "games", title: "Games", annotations: READ, inputSchema: schema({ filter: { type: "string", description: "A part of the name" } }),
     description: "Start here. The installed games LocaForge can read, with their engine and the project's progress. If your app didn't show LocaForge's instructions, read the guide tool, topic \"overview\", first." },
@@ -113,7 +113,7 @@ export const TOOLS = [
       variant: { type: "array", items: { type: "string" }, maxItems: 3, description: "Up to 3 other translations of the term for the person to choose from (given = all its variants)" } }),
     description: "The game's glossary: list it, add a term or remove one. Agree names and key terms with the person first." },
   { name: "slots", title: "Where a translation can go", annotations: READ, inputSchema: gameSchema(),
-    description: "Where a translation can go in this game. Some games take it in place of one of their languages: the person chooses which. A Unity game also says whether it can have the separate locale (separateLocale: eligible, or the reason it can't)." },
+    description: "Where a translation can go in this game. Some games take it in place of one of their languages: the person chooses which. `newLanguage` = the game can take it as a language of its own (the default: it replaces none). A Unity game also says whether it can have the separate locale (separateLocale: eligible, or the reason it can't)." },
   { name: "install", title: "Install into the game", annotations: GAME_FILES,
     inputSchema: gameSchema({ slot: { type: "string", description: "The language code the translation replaces (from slots)" },
       pseudo: { type: "boolean", description: "A pseudo-translation, to see whether the game's fonts show ї є ґ і and whether lines fit" },
@@ -140,13 +140,18 @@ export const TOOLS = [
   { name: "fonts", title: "The game's fonts", annotations: READ,
     inputSchema: gameSchema({ fresh: { type: "boolean", description: "Read the game's fonts again (after a game update)" },
       text: { type: "string", description: "Check this text instead of the translation" } }),
-    description: "The game's own fonts: which Ukrainian letters (і ї є ґ) each lacks, which characters of the translation (or of `text`) it can't draw and in how many lines (`lacking`: \"ґ 12\" = 12 lines use ґ), its apostrophe, and — where LocaForge replaces fonts (replaceable: Unreal) — which ones an install replaces (`replaced`). A font that lacks letters the translation uses shows boxes or another font there: tell the person; choose others with install's `font`, or avoid the character only when the person agrees. The first call reads the game (a minute or two)." },
+    description: "The game's own fonts: which Ukrainian letters (і ї є ґ) each lacks, which characters of the translation (or of `text`) it can't draw and in how many lines (`lacking`: \"ґ 12\" = 12 lines use ґ), its apostrophe, and — where LocaForge replaces fonts (replaceable: Unreal) — which ones an install replaces (`replaced`). A font that lacks letters the translation uses shows boxes or another font there: tell the person; choose others with install's `font`, or avoid the character only when the person agrees. The first call reads the game (a minute or two). `inline` = fonts inside the game's packages (Unreal): shown, never replaced." },
+  { name: "ownfont", title: "The person's own font", annotations: WRITE,
+    inputSchema: gameSchema({ for: { type: "string", description: "The game font to stand in for: its path as the fonts tool lists it, or its file's name" },
+      file: { type: "string", description: "The person's font file on this PC (.ttf or .otf), its full path" },
+      off: { type: "string", description: "Take the own font off this game font (instead of for + file)" } }),
+    description: "The person's own font file in the place of one of the game's fonts (Unreal games: the fonts tool's `replaceable`). Nothing given = the ones set. Kept in the project: every install and package takes it until `off`; the game shows it after the next install. `lacks` = the translation's characters the file has no letter for. Only a file the person named. A package gives the font to other players, so ask the person whether its licence allows that." },
   { name: "guide", title: "LocaForge's instructions", annotations: READ,
     inputSchema: schema({ topic: { type: "string", enum: TOPICS, description: "overview = the rules and the steps (read it first); ukrainian = read before translating" } }, ["topic"]),
     description: "LocaForge's instructions for this work: overview (the rules and the steps), workflow, ukrainian (read before you translate), engines (how the person sees the translation in the game), troubleshooting." },
 ];
 const TOOL = new Map(TOOLS.map((t) => [t.name, t]));
-const LONG = new Set(["extract", "install", "package", "fonts"]);
+const LONG = new Set(["extract", "install", "package", "fonts", "ownfont"]);
 
 /** A tool's arguments → the command's own (`_` = the command, the game, the glossary's action). Only the arguments its
  *  schema lists: a read-only tool's arguments must never reach a command's other flags (`_`, `out` — DEF-22). */

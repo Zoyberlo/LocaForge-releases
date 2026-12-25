@@ -52,6 +52,11 @@ export const RUNTIME_PARTS = [
   // its release's plugin folders carry more than XUnity.*.dll: ExIni.dll and Translators/*.dll (seen in a real install)
   { name: "XUnity.AutoTranslator", license: "MIT", source: "https://github.com/bbepis/XUnity.AutoTranslator",
     match: /(^|\/)XUnity\.[^/]*\.(dll|xml)$|^BepInEx\/plugins\/XUnity\.(AutoTranslator|ResourceRedirector)\/.+\.dll$/i },
+  // BepInEx 6's dotnet/: the .NET runtime, which tools/install_runtime.py takes from Microsoft's own zip (6.0.36, with
+  // its LICENSE.txt and ThirdPartyNotices.txt), and BepInEx's Microsoft.Extensions.* / Microsoft.Bcl.AsyncInterfaces —
+  // all of dotnet/runtime, MIT, © .NET Foundation and Contributors
+  { name: "Microsoft .NET Runtime", license: "MIT", source: "https://github.com/dotnet/runtime", holders: ".NET Foundation and Contributors",
+    match: /^dotnet\/[^/]+$/i },
 ];
 const OURS = /(^|\/)LocaForge\.[^/]*\.dll$/i;                    // our plugin: LocaForge's licence (build.mjs)
 const readSoft = (f) => { try { return fs.readFileSync(f, "utf8"); } catch { return null; } };
@@ -67,7 +72,7 @@ export function runtimeParts(paths, { licensesDir = LICENSES_DIR } = {}) {
   }
   const parts = RUNTIME_PARTS.filter((r) => found.has(r.name)).map((r) => {
     const own = readSoft(path.join(licensesDir, `${r.name}.txt`));
-    const text = own ?? (r.standard ? readSoft(path.join(licensesDir, r.standard)) : r.license === "MIT" ? MIT_TEXT(`the authors of ${r.source}`) : null);
+    const text = own ?? (r.standard ? readSoft(path.join(licensesDir, r.standard)) : r.license === "MIT" ? MIT_TEXT(r.holders || `the authors of ${r.source}`) : null);
     return { name: r.name, license: r.license, source: r.source, files: found.get(r.name).files, text, own: own != null };
   });
   return { parts, unknown };
@@ -81,7 +86,7 @@ export function runtimeNotices(paths, opts) {
   const out = parts.map((p) => {
     const head = [
       `${p.name} — ${p.license}`,
-      `The package carries: ${p.files.join(", ")}`,
+      `The package carries: ${carried(p.files)}`,
       `Source code: ${p.source}`,
       p.own ? "" : p.license === "MIT" ? "(the standard MIT text: the project's own licence file is at its source code)" : `(the ${p.license} text)`,
       "",
@@ -96,7 +101,15 @@ export function runtimeNotices(paths, opts) {
   return out;
 }
 
-/** The unidentified DLLs, a folder holding more than 5 of them as one line (BepInEx 6's dotnet/ has ~190). */
+/** A part's files for its notice: each by name, or — more than 10 (the .NET runtime's ~190) — each folder with a count. */
+function carried(files) {
+  if (files.length <= 10) return files.join(", ");
+  const dirs = new Map();
+  for (const f of files) { const d = f.includes("/") ? f.slice(0, f.lastIndexOf("/") + 1) : "./"; dirs.set(d, (dirs.get(d) || 0) + 1); }
+  return [...dirs].map(([d, n]) => `${d} (${n} files)`).join(", ");
+}
+
+/** The unidentified DLLs, a folder holding more than 5 of them as one line (BepInEx 6's Il2CppInterop / Cpp2IL in core/). */
 function byFolder(files) {
   const dirs = new Map();
   for (const f of files) { const d = f.includes("/") ? f.slice(0, f.lastIndexOf("/") + 1) : ""; dirs.set(d, [...(dirs.get(d) || []), f]); }

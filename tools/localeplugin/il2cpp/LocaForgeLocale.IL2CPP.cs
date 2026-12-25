@@ -37,6 +37,7 @@ using BepInEx.Configuration;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
+using Il2CppInterop.Common.XrefScans;
 using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.Injection;
 using Il2CppInterop.Runtime.InteropTypes;
@@ -85,6 +86,7 @@ namespace LocaForge.LocalePlugin.Il2Cpp
         {
             Log = base.Log;
             Instance = this;
+            FieldValueHook.Check();
             // the LEFT Alt: on Windows AltGr (the right Alt) is Ctrl+Alt - and Luma Island's Ctrl+L is its bug reporter.
             // Written as BepInEx 5's KeyboardShortcut writes it (the Mono plugin's setting): BepInEx 6 for IL2CPP has none.
             ConfigEntry<string> keys = Config.Bind("General", "Hotkey", DefaultHotkey,
@@ -130,6 +132,7 @@ namespace LocaForge.LocalePlugin.Il2Cpp
             // the per-frame work runs on an object of our own, hidden and kept across scenes: a game may destroy the
             // BepInEx manager's object with every component on it (Luma Island does - seen in its log, Mono)
             if (!Driver.Start()) { Log.LogError("LocaForge.Locale: no per-frame driver could be made - the plugin stays off"); off = true; return; }
+            FieldValueHook.Check();             // no hooks yet at the start of Load: the driver's own type made the library set them
             lastLoadAt = Now;                   // the game's first scenes come right after: the first switch settles too
             if (!idle) watchdog = new Timer(Watch, null, 2000, 2000);
         }
@@ -534,6 +537,125 @@ namespace LocaForge.LocalePlugin.Il2Cpp
                 return true;
             }
             catch (Exception e) { Plugin.Log.LogError("LocaForge.Locale: the driver can't go on BepInEx's object either: " + Interop.Err(e)); return false; }
+        }
+    }
+
+    /// <summary>Takes back a hook Il2CppInterop put on the wrong function (DEF-277; Il2CppInterop #284). It looks for Unity's
+    /// Class::GetDefaultFieldValue by a function's first bytes and detours the first match in GameAssembly.dll. In Windblown
+    /// (Unity 6000.3) that is a method of the game: it takes three arguments, and the detour passes on two. Unity's own
+    /// function is reached from the export il2cpp_field_static_get_value by direct calls; the game's methods never are,
+    /// Unity calls them by pointer (the rule of Il2CppInterop PR #302). Not reached = the wrong one: its first bytes are
+    /// put back from the file. The hook serves enums a mod adds and nothing else, and on a wrong function not even those.
+    /// </summary>
+    internal static class FieldValueHook
+    {
+        const string From = "il2cpp_field_static_get_value";
+        const int Start = 32;                   // a detour rewrites fewer bytes than this at a function's start
+        const int MinFunctions = 200, MaxFunctions = 20000;   // 11 games: 866 to 1328 reached; far from it = can't tell
+        static bool done;
+
+        /// <summary>Nothing when the library has set no hooks yet, then once.</summary>
+        internal static void Check()
+        {
+            if (done) return;
+            try
+            {
+                if (IntPtr.Size != 8 || !RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) { done = true; return; }
+                long at = Hooked();
+                if (at == 0) return;
+                done = true;
+                foreach (ProcessModule m in Process.GetCurrentProcess().Modules)
+                {
+                    if (!string.Equals(m.ModuleName, "GameAssembly.dll", StringComparison.OrdinalIgnoreCase)) continue;
+                    long lo = m.BaseAddress.ToInt64(), hi = lo + m.ModuleMemorySize;
+                    if (at < lo || at >= hi) return;
+                    if (Reaches(NativeLibrary.GetExport(m.BaseAddress, From).ToInt64(), at, lo, hi)) return;     // the right one
+                    string where = "GameAssembly.dll+0x" + (at - lo).ToString("X", CultureInfo.InvariantCulture);
+                    string error = PutBack(at, lo, m.FileName);
+                    if (error == null) Plugin.Log.LogInfo("LocaForge.Locale: BepInEx's library had hooked a method of the game (" + where + ") instead of Unity's Class::GetDefaultFieldValue - the method is as it was again");
+                    else Plugin.Log.LogWarning("LocaForge.Locale: BepInEx's library hooked a method of the game (" + where + ") instead of Unity's Class::GetDefaultFieldValue, and it can't be taken back: " + error);
+                    return;
+                }
+            }
+            catch (Exception e) { done = true; Plugin.Log.LogWarning("LocaForge.Locale: the hook of Class::GetDefaultFieldValue can't be checked: " + e.Message); }
+        }
+
+        /// <summary>The address Il2CppInterop hooked, 0 when it has not (or keeps it another way in this build).</summary>
+        static long Hooked()
+        {
+            const BindingFlags any = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            Type helpers = typeof(ClassInjector).Assembly.GetType("Il2CppInterop.Runtime.Injection.InjectorHelpers");
+            FieldInfo f = helpers == null ? null : helpers.GetField("GetFieldDefaultValueHook", any);
+            object hook = f == null ? null : f.GetValue(null);
+            if (hook == null) return 0;
+            FieldInfo method = hook.GetType().BaseType.GetField("_method", any);        // made from the function's own address
+            Delegate d = method == null ? null : method.GetValue(hook) as Delegate;
+            return d == null ? 0 : Marshal.GetFunctionPointerForDelegate(d).ToInt64();
+        }
+
+        /// <summary>Is `to` called or jumped to, directly, from `from` or from anything that reaches - inside [lo, hi)?
+        /// Also true when too few or too many functions were found to tell: the hook is then left alone.</summary>
+        internal static bool Reaches(long from, long to, long lo, long hi)
+        {
+            HashSet<long> seen = new HashSet<long> { from };
+            Queue<long> next = new Queue<long>();
+            next.Enqueue(from);
+            while (next.Count > 0 && seen.Count < MaxFunctions)
+            {
+                long at = next.Dequeue();
+                if (at == to) return true;
+                if (at < lo || at > hi - 4096) continue;            // the scanner reads on to a function's end
+                foreach (IntPtr p in XrefScannerLowLevel.JumpTargets(new IntPtr(at), true))
+                {
+                    long t = p.ToInt64();
+                    if (t >= lo && t < hi && seen.Add(t)) next.Enqueue(t);
+                }
+            }
+            return seen.Contains(to) || seen.Count < MinFunctions || seen.Count >= MaxFunctions;
+        }
+
+        /// <summary>The function's first bytes as the file has them, written over the detour -> null, or why not.</summary>
+        internal static string PutBack(long at, long lo, string file)
+        {
+            byte[] was = FileBytes(file, lo, at - lo, 2 * Start), now = new byte[2 * Start];
+            if (was == null) return "its place in the file isn't found";
+            Marshal.Copy(new IntPtr(at), now, 0, now.Length);
+            int last = -1;
+            for (int i = 0; i < now.Length; i++) if (now[i] != was[i]) last = i;
+            if (last < 0) return null;
+            if (last >= Start) return "the file's code isn't what runs";      // packed or changed by something else
+            // MonoMod (BepInEx's own) makes the memory writable: this plugin holds no such call itself
+            object native = AccessTools.Property(AccessTools.TypeByName("MonoMod.RuntimeDetour.DetourHelper"), "Native").GetValue(null, null);
+            Type platform = AccessTools.TypeByName("MonoMod.RuntimeDetour.IDetourNativePlatform");
+            object[] range = { new IntPtr(at), (uint)(last + 1) };
+            platform.GetMethod("MakeWritable").Invoke(native, range);
+            Marshal.Copy(was, 0, new IntPtr(at), last + 1);
+            platform.GetMethod("MakeExecutable").Invoke(native, range);
+            platform.GetMethod("FlushICache").Invoke(native, range);
+            return null;
+        }
+
+        /// <summary>`count` bytes of the DLL's file at `rva`, by the section table of the DLL loaded at `lo`; null = in no section.</summary>
+        static byte[] FileBytes(string file, long lo, long rva, int count)
+        {
+            long pe = lo + Marshal.ReadInt32(new IntPtr(lo + 0x3C));
+            int sections = Marshal.ReadInt16(new IntPtr(pe + 6));
+            long table = pe + 24 + Marshal.ReadInt16(new IntPtr(pe + 20));
+            for (int i = 0; i < sections; i++)
+            {
+                long s = table + 40 * i;
+                long va = (uint)Marshal.ReadInt32(new IntPtr(s + 12)), size = (uint)Marshal.ReadInt32(new IntPtr(s + 16)), raw = (uint)Marshal.ReadInt32(new IntPtr(s + 20));
+                if (rva < va || rva + count > va + size) continue;
+                byte[] bytes = new byte[count];
+                using (FileStream f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    f.Seek(raw + rva - va, SeekOrigin.Begin);
+                    int got = 0, n;
+                    while (got < count && (n = f.Read(bytes, got, count - got)) > 0) got += n;
+                    return got == count ? bytes : null;
+                }
+            }
+            return null;
         }
     }
 

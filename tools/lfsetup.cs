@@ -59,6 +59,7 @@ static class Setup
 
         if (Silent)
         {
+            Utf8Output();
             if (dir != null && Pkg == null && uninstall)   // LBK: the exe runs from the game folder for removal
             {
                 try { string note = ChangedNote(Undo(dir)); if (note != null) Console.WriteLine(note); return 0; } catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
@@ -101,6 +102,19 @@ static class Setup
         }
         Application.Run(form);
         return form.ExitCode;
+    }
+
+    /** /S talks to the program that ran us through its pipes: always UTF-8. Without a console .NET takes the PC's ANSI code
+     *  page (1251 on most Ukrainian PCs), and a reader of UTF-8 got a broken text (DEF-274). */
+    static void Utf8Output()
+    {
+        try
+        {
+            var utf8 = new UTF8Encoding(false);
+            Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true });
+            Console.SetError(new StreamWriter(Console.OpenStandardError(), utf8) { AutoFlush = true });
+        }
+        catch { }                                               // no streams at all: nobody reads them
     }
 
     // ── package.json helpers ──

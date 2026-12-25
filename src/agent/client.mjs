@@ -74,8 +74,14 @@ export const running = (s) => !!s && s.done != null && !s.finished;
  *  goes on in the core, and the same call later joins it (the MCP server: a chat app cuts a tool call after a minute or
  *  so). `onProgress(status)` sees every poll; `signal` stops the waiting, never the job. */
 export function api(conn) {
+  // A GET is read again once when the connection drops before any answer (DEF-273: a job that writes ~37 MB of zips
+  // synchronously keeps the core's event loop past its keep-alive timeout, and the next poll goes out on a socket the
+  // core is closing → ECONNRESET, "fetch failed"). Only a GET: a POST may have been done already.
+  const send = (method, p, body) => fetch(conn.base + p, { method, ...(body !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
   const call = async (method, p, body) => {
-    const r = await fetch(conn.base + p, { method, ...(body !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
+    let r;
+    try { r = await send(method, p, body); }
+    catch (e) { if (method !== "GET" || e?.name === "AbortError") throw e; await new Promise((ok) => setTimeout(ok, 200)); r = await send(method, p, body); }
     const text = await r.text();
     let j = null; try { j = JSON.parse(text); } catch { /* not JSON */ }
     if (!r.ok) { const e = new Error(j?.error || `${method} ${p} → ${r.status}`); e.status = r.status; e.body = j; throw e; }

@@ -93,8 +93,9 @@ export function findUnityDataDir(root) {
   }
   // Launcher/regional layouts nest the real data one level down (<root>/<build>/<X>_Data). Not an extra beside the game:
   // ELDEN RING NIGHTREIGN's `ArtbookOST/… Digital Artbook & Mini Soundtrack_Data` is a Unity app, the game is not (seen
-  // 2026-12-05 once the list asked this rule — inventory 18 #2).
-  if (!candidates.length || candidates.every((c) => /launcher/i.test(path.basename(c)))) {
+  // 2026-12-05 once the list asked this rule — inventory 18 #2). Nor anything one level down in an Unreal game: Echoes of
+  // Aincrad's `Bonus Contents App/` (a Unity art book) made the game "Unity" (DEF-280). Its own Content/Paks says what it is.
+  if ((!candidates.length || candidates.every((c) => /launcher/i.test(path.basename(c)))) && !findUnrealProject(root)) {
     for (const e of listDir(root)) {
       const sub = path.join(root, e);
       if (!isDir(sub) || /artbook|soundtrack/i.test(e)) continue;

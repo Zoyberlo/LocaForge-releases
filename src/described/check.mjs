@@ -37,11 +37,12 @@ export function looseFonts(root, { max = 40 } = {}) {
   return out.sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
-const STEPS = 8;
+const STEPS = 8;                                                   // + `fonts` for a game whose fonts get letters
 
 /**
  * Check `game` (an adapter or a description) on the game at `root`, in `slot` (default its first), as `by`: the game's files are there → the text is found → no
- * translation is installed → the files a translation can touch are hashed → a pseudo-translation is installed → read back
+ * translation is installed → the files a translation can touch are hashed → a pseudo-translation is installed (with the letters
+ * its bitmap fonts lack, when the description names them) → read back
  * line for line → removed → the files hash as before. `keep` leaves the pseudo-translation in (to look at in the game;
  * removed from the Install tab) when everything else passed. A failed step ends the run, the game put back first.
  * → { ok, slot, kept, steps: [{ id, ok, …details }], fonts }
@@ -49,8 +50,9 @@ const STEPS = 8;
 export function checkDescribed(game, root, { slot, by, keep = false, onP = () => {} } = {}) {
   const g = asAdapter(game);
   slot ??= g.slots[0];
+  const all = STEPS + (g.fonts ? 1 : 0);
   const steps = [];
-  const step = (id, ok, extra = {}) => { steps.push({ id, ok, ...extra }); onP(Math.min(steps.length, STEPS), STEPS); return ok; };
+  const step = (id, ok, extra = {}) => { steps.push({ id, ok, ...extra }); onP(Math.min(steps.length, all), all); return ok; };
   const result = (kept = false) => ({ ok: steps.every((s) => s.ok), slot, kept, steps, fonts: looseFonts(root) });
 
   if (!step("match", !!root && g.matches(root), { files: g.matchFiles })) return result();
@@ -71,8 +73,9 @@ export function checkDescribed(game, root, { slot, by, keep = false, onP = () =>
   let applied;
   try { applied = applySlot(g, root, slot, tr, { by, meta: { check: true } }); }
   catch (e) { step("install", false, { error: e.message }); return result(); }   // applyTree undid itself
-  const { built, record } = applied;
+  const { built, record, fonts } = applied;
   step("install", true, { lines: built.count, files: built.files.length, created: record.created.length, replaced: record.replaced.length });
+  if (g.fonts) step("fonts", true, { fonts });                    // 0 = the game's fonts have every letter already
 
   let back;
   try { back = readBack(g, root, slot, built.expect); } catch (e) { back = { equal: 0, wrong: [{ id: "—", want: "", got: e.message }] }; }

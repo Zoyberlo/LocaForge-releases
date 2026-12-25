@@ -1,0 +1,39 @@
+{
+  "format": "locaforge-game",
+  "version": 1,
+  "name": "Pathway",
+  "engine": "libGDX",
+  "match": { "steam": [546430], "files": ["Pathway.exe", "pathway-base.jar", "i18n/en-US/GameUI.json"] },
+  "builds": ["8082258"],
+  "source": "en-US",
+  "languages": { "en-US": "en", "de-DE": "de", "fr-FR": "fr", "ja-JP": "ja", "zh-CN": "zh" },
+  "slots": ["fr-FR", "de-DE"],
+  "newLanguage": {
+    "code": "uk-UA",
+    "iso": "uk",
+    "files": [
+      { "path": "i18n/{lang}/_config.json", "json": { "code": "uk-UA", "systemCode": "uk", "asianLanguage": false, "label": "Українська" } }
+    ]
+  },
+  "text": [
+    { "files": "i18n/{lang}/*.json", "format": "json", "entries": "rows.*", "key": "id", "value": "text" }
+  ],
+  "markup": ["[*]"],
+  "fonts": {
+    "format": "bmfont",
+    "archive": "pathway-base.jar",
+    "files": ["base/ui/pathwayFont*.fnt", "base/ui/atlantis*.fnt", "base/ui/pixelmix-8px.fnt", "base/ui/bullet-count.fnt"],
+    "atlas": "base/ui/gameui.atlas",
+    "with": ["base/ui/gameui.json"]
+  },
+  "blocks": {
+    "i18n/en-US/GameUI.json": "ui",
+    "i18n/en-US/Events.json": "dialogue",
+    "i18n/en-US/Quotes.json": "dialogue",
+    "i18n/en-US/Items.json": "items",
+    "i18n/en-US/Perks.json": "items",
+    "i18n/en-US/Tutorial.json": "tutorial",
+    "i18n/en-US/Codex.json": "tutorial",
+    "i18n/en-US/Achievements.json": "other"
+  }
+}

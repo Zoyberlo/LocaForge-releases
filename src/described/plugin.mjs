@@ -13,8 +13,13 @@ import { descriptionAdapter } from "./adapter.mjs";
 import { codeAdapter } from "./code.mjs";
 import { installSlot, removeSlot, installedBy } from "./install.mjs";
 import { checkDescribed } from "./check.mjs";
+import { readRecord } from "../install/record.mjs";
+import { keepFont } from "../fonts/game.mjs";
+import { writePng } from "../fonts/png.mjs";
+import { writeFileAtomic } from "../server/util.mjs";
 
 export const describedEngine = (id) => `plugin:${id}`;
+const BITMAP_V = 1, fontsFile = (appid) => path.join(store.paths(appid).dir, "fonts.json");
 const isUk = (c) => /^uk([-_]|$)/i.test(c);
 
 /** A JSON description (D1). */
@@ -29,17 +34,28 @@ export function registerGameAdapter(host, g) {
   const isos = [...new Set(Object.values(g.languages))];
   // what the game page needs to know (the slots and their languages), in the analysis as `described`
   // `pluginName` / `pluginVersion` = the manifest's: the library and the game page say which plugin supports the game (D2)
-  const described = { plugin: id, pluginName: host.plugin?.name || id, pluginVersion: host.plugin?.version || null,
-    name: g.name, engine: g.engine, source: g.source, slots: g.slots, languages: g.languages, formats: g.formats, builds: g.builds || [] };
+  // `newLanguage` = a language the translation adds ({ code, iso }, first in `slots`) — until the game has files of it that
+  // aren't ours (`taken`): then it is no slot, and the game counts as having that language
+  const nl = g.newLanguage || null;
+  const ours = (root) => { const r = readRecord(root); return r?.by === by ? r.created : []; };
+  const taken = (root) => (nl ? g.taken(root, ours(root)) : []);
+  const describedAt = (root) => {
+    const has = taken(root);
+    return { plugin: id, pluginName: host.plugin?.name || id, pluginVersion: host.plugin?.version || null,
+      name: g.name, engine: g.engine, source: g.source, slots: has.length ? g.slots.filter((c) => c !== nl.code) : g.slots,
+      languages: nl ? { ...g.languages, [nl.code]: nl.iso } : g.languages, formats: g.formats, builds: g.builds || [], ...(g.fonts ? { fonts: true } : {}),
+      ...(nl ? { newLanguage: { ...nl, ...(has.length ? { taken: has.slice(0, 3) } : {}) } } : {}) };
+  };
+  const localesOf = (d) => (d?.newLanguage?.taken ? [...isos, nl.iso] : isos);
   const has = (root) => { try { return g.matches(root); } catch { return false; } };
 
   host.registerEngineDetector({
     name: engine, label, priority: 50,                            // above the built-ins: a plugin game is about ONE game
     detect: (root) => (has(root)
-      ? { engine: { name: engine, label, confidence: "high", evidence: [`${g.name} (plugin ${id}): ${g.matchFiles.join(", ")}`] }, described }
+      ? { engine: { name: engine, label, confidence: "high", evidence: [`${g.name} (plugin ${id}): ${g.matchFiles.join(", ")}`] }, described: describedAt(root) }
       : null),
-    detectLocalization: () => ({ system: `plugin: ${g.name}`, locales: isos, ukrainianPresent: isos.some(isUk), source: g.languages[g.source] }),
-    recommend: () => ({ supported: true, described: true, engine, label, plugin: id, name: g.name, alreadyHas: isos.some(isUk) }),
+    detectLocalization: (facts) => ({ system: `plugin: ${g.name}`, locales: localesOf(facts?.described), ukrainianPresent: localesOf(facts?.described).some(isUk), source: g.languages[g.source] }),
+    recommend: (facts) => ({ supported: true, described: true, engine, label, plugin: id, name: g.name, alreadyHas: localesOf(facts?.described).some(isUk) }),
     quickDetect: (dir) => (has(dir) ? engine : null),
   });
 
@@ -49,6 +65,7 @@ export function registerGameAdapter(host, g) {
     startJob("extract:" + appid, async (onP) => {
       onP(10, 100);
       const ex = g.extract(root);
+      if (taken(root).length) ex.locales = [...ex.locales, nl.iso];   // the project's languages stand for the game's in the analysis
       const total = ex.files.reduce((n, f) => n + f.entries.length, 0);
       let diff = null, kept = false;
       if (total) diff = saveSource(appid, name, ex);
@@ -76,8 +93,8 @@ export function registerGameAdapter(host, g) {
       if (!tr.size) return { error: "nothing translated yet" };
       startJob("install:" + b.appid, async (onP) => {
         onP(10, 100);
-        const r = installSlot(g, root, slot, tr, { by, meta: { appid: String(b.appid) } });
-        logLine(`${engine} install: slot ${slot} (${r.count} of ${r.lines} lines, ${r.files} file(s))`);
+        const r = installSlot(g, root, slot, tr, { by, meta: { appid: String(b.appid) }, ...(Array.isArray(b.fonts) ? { fonts: b.fonts.map(String) } : {}) });
+        logLine(`${engine} install: slot ${slot} (${r.count} of ${r.lines} lines, ${r.files} file(s)${r.fonts ? `, letters added to ${r.fonts} font(s)` : ""})`);
         onP(100, 100);
         return r;
       });
@@ -91,14 +108,35 @@ export function registerGameAdapter(host, g) {
       const root = rootOf(b), slot = slotOf(b), tr = translations(b.appid, b.target || "uk");
       if (!root) return notHere;
       if (!tr.size) return { error: "nothing translated yet" };
-      const built = g.build(root, slot, tr);
+      const built = g.build(root, slot, tr, { ours: ours(root) });
       for (const f of built.files) {
         const p = path.join(stageDir, "files", ...f.rel.split("/"));
         fs.mkdirSync(path.dirname(p), { recursive: true });
         fs.writeFileSync(p, f.data);
       }
-      return { count: built.count, slot: g.languages[slot] || slot, play: "slot", check: g.matchFiles, checkCreated: true };   // DEF-40
+      const added = nl?.code === slot;
+      // the new language's own folders ("i18n/uk-UA"): what a player without the installer deletes (src/package/build.mjs)
+      const ownDirs = !added ? [] : [...new Set(built.files.map((f) => f.rel.split("/")).map((s) => s.slice(0, s.slice(0, -1).findIndex((x) => x.toLowerCase() === slot.toLowerCase()) + 1).join("/")).filter(Boolean))];
+      // the letters added to the game's bitmap fonts stay on this PC: their loose copies hold the game's own art (step 5)
+      return { ownDirs, ...(g.fonts ? { warnings: ["bitmapFonts"] } : {}), count: built.count, slot: (added ? nl.iso : g.languages[slot]) || slot, play: added ? "language" : "slot", check: g.matchFiles, checkCreated: true };   // DEF-40
     },
+    // the game's bitmap fonts: which letters each lacks and gets (fonts.mjs) → fonts.json, as the other engines' scans; the
+    // preview draws from the kept `.fnt` (`id`) and the font's part of the picture (`pic`), letters already in
+    ...(g.fonts ? {
+      async fonts(b, { onP } = {}) {
+        const root = rootOf(b);
+        if (!root) return notHere;
+        onP?.(10, 100);
+        const keep = (row, fnt, picture) => { row.id = keepFont(b.appid, Buffer.from(fnt, "utf8")); row.pic = picture && keepFont(b.appid, writePng(picture)); };
+        const { rows } = g.fonts(root, { onFont: keep });
+        const result = { v: BITMAP_V, key: g.fontsKey, kind: "bitmap", at: Date.now(), buildid: store.getGame(b.appid)?.buildid || null, rows, defaults: rows.filter((r) => r.added.length).map((r) => r.path) };
+        if (store.getGame(b.appid)) writeFileAtomic(fontsFile(b.appid), JSON.stringify(result));
+        return result;
+      },
+      cachedFonts({ appid }) {                                       // another version of the plugin may name other fonts
+        try { const c = JSON.parse(fs.readFileSync(fontsFile(appid), "utf8")); return c.v === BITMAP_V && c.key === g.fontsKey ? c : null; } catch { return null; }
+      },
+    } : {}),
     // the one-click check (check.mjs): a pseudo-translation in and out of the real game; `keep` leaves it in
     check(b, { onP } = {}) { return checkDescribed(g, b.analysis?.root, { slot: slotOf(b), by, keep: !!b.keep, onP }); },
   });
